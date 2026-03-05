@@ -1,0 +1,20 @@
+{
+  "name": "@nfjs/kafka",
+  "version": "1.0.0",
+  "description": "Kafka infrastructure module for nfjs",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "author": {
+    "name": "Azat Yamalov",
+    "email": "yamalov.azat@live.com"
+  },
+  "dependencies": {
+    "@nfjs/core": "^1.0.0",
+    "kafkajs": "^2.2.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./nf-module.js": "./nf-module.js"
+  }
+}
