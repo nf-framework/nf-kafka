@@ -1,6 +1,18 @@
 import { isObject, normalizeStringArray } from './utils.js';
 
+/**
+ * Именованная обёртка KafkaJS consumer с локальным lifecycle-состоянием.
+ *
+ * Класс управляет connect/subscribe/run/pause/resume/stop/disconnect и направляет
+ * стандартный `eachMessage` в общий consumer pipeline менеджера. Пользовательские
+ * KafkaJS `run.eachMessage` или `run.eachBatch` сохраняются без оборачивания.
+ */
 class KafkaConsumer {
+  /**
+   * Создаёт consumer-канал. Обычно вызывается `KafkaManager.createConsumer`.
+   *
+   * @param {import('./models/consumer.js').KafkaConsumerConstructorOptions} options Внутренние зависимости и нормализованные настройки.
+   */
   constructor({
     manager,
     name,
@@ -12,22 +24,41 @@ class KafkaConsumer {
     subscribeOptions = {},
     runOptions = {}
   }) {
+    /** Владеющий менеджер и consumer pipeline. */
     this.manager = manager;
+    /** Локальное имя канала. */
     this.name = name;
+    /** Низкоуровневый KafkaJS consumer. */
     this.consumer = consumer;
+    /** Идентификатор consumer group Kafka. */
     this.groupId = groupId;
+    /** @type {string[]} Нормализованные топики последней подписки. */
     this.topics = topics;
+    /** @type {import('./models/consumer.js').KafkaConsumerHandler|undefined} Прикладной message handler. */
     this.handler = handler;
+    /** Выполнять ли JSON.parse для UTF-8 значения. */
     this.parseJson = parseJson;
+    /** Опции, добавляемые к каждой KafkaJS subscribe-операции. */
     this.subscribeOptions = subscribeOptions;
+    /** Сохранённая конфигурация KafkaJS run. */
     this.runOptions = runOptions;
+    /** Был ли consumer подключён через обёртку. */
     this.connected = false;
+    /** Выполнена ли успешная подписка. */
     this.subscribed = false;
+    /** Запущен ли KafkaJS processing loop. */
     this.running = false;
+    /** Считает ли локальная обёртка consumer приостановленным. */
     this.paused = false;
+    /** @type {string[]} Последний набор топиков, переданный в `pause`. */
     this.pausedTopics = [];
   }
 
+  /**
+   * Подключает KafkaJS consumer один раз.
+   *
+   * @returns {Promise<void>} Завершается после успешного подключения KafkaJS consumer-а.
+   */
   async connect() {
     if (this.connected) {
       return;
@@ -40,6 +71,17 @@ class KafkaConsumer {
     });
   }
 
+  /**
+   * Подписывает consumer на каждый нормализованный топик последовательно.
+   *
+   * Метод сначала подключает consumer. Успешный набор заменяет `this.topics`;
+   * KafkaJS subscribe вызывается отдельно для каждого имени.
+   *
+   * @param {import('./models/common.js').KafkaStringListInput} [topics=this.topics] Топик или массив топиков.
+   * @param {import('./models/consumer.js').KafkaConsumerSubscribeOptions} [options=this.subscribeOptions] Опции каждой подписки.
+   * @returns {Promise<void>} Завершается после подписки на все нормализованные топики.
+   * @throws {Error} Если после нормализации нет ни одного топика.
+   */
   async subscribe(topics = this.topics, options = this.subscribeOptions) {
     const preparedTopics = normalizeStringArray(topics);
     if (preparedTopics.length === 0) {
@@ -62,7 +104,20 @@ class KafkaConsumer {
     });
   }
 
-  async run({ handler, parseJson, run } = {}) {
+  /**
+   * Запускает processing loop consumer.
+   *
+   * Перед запуском можно заменить handler/parseJson и частично дополнить run config.
+   * Если `run.eachMessage` и `run.eachBatch` отсутствуют, создаётся стандартный
+   * `eachMessage`, направляющий сообщение в pipeline менеджера. Повторный вызов для
+   * уже запущенного канала ничего не меняет.
+   *
+   * @param {import('./models/consumer.js').KafkaConsumerRunOptions} [options] Обновления перед запуском.
+   * @returns {Promise<void>} Завершается после передачи обработчиков в processing loop KafkaJS.
+   * @throws {Error} Если нет handler и пользовательского eachMessage/eachBatch.
+   */
+  async run(options = {}) {
+    const { handler, parseJson, run } = options;
     if (this.running) {
       return;
     }
@@ -94,13 +149,15 @@ class KafkaConsumer {
     };
 
     if (!runOptions.eachMessage && !runOptions.eachBatch) {
-      runOptions.eachMessage = async (params) => this.manager._handleConsumerMessage({
-        consumerName: this.name,
-        groupId: this.groupId,
-        parseJson: this.parseJson,
-        handler: this.handler,
-        ...params
-      });
+      runOptions.eachMessage = async (params) => {
+        await this.manager._handleConsumerMessage({
+          consumerName: this.name,
+          groupId: this.groupId,
+          parseJson: this.parseJson,
+          handler: /** @type {import('./models/consumer.js').KafkaConsumerHandler} */ (this.handler),
+          ...params
+        });
+      };
     }
 
     await this.consumer.run(runOptions);
@@ -112,10 +169,24 @@ class KafkaConsumer {
     });
   }
 
+  /**
+   * Краткий алиас `run()` без изменения сохранённых настроек.
+   *
+   * @returns {Promise<void>} Завершается после запуска processing loop с сохранёнными настройками.
+   */
   async start() {
     await this.run();
   }
 
+  /**
+   * Приостанавливает выбранные топики запущенного consumer.
+   *
+   * Для незапущенного consumer или пустого списка метод ничего не делает.
+   * Партиции не задаются: KafkaJS приостанавливает все назначенные партиции топика.
+   *
+   * @param {import('./models/common.js').KafkaStringListInput} [topics=this.topics] Топики паузы.
+   * @returns {Promise<void>} Завершается после приостановки выбранных топиков.
+   */
   async pause(topics = this.topics) {
     if (!this.running) {
       return;
@@ -137,6 +208,15 @@ class KafkaConsumer {
     });
   }
 
+  /**
+   * Возобновляет выбранные топики запущенного consumer.
+   *
+   * По умолчанию используется последний набор паузы, а при его отсутствии —
+   * текущая подписка. После успешного вызова локальный набор паузы очищается.
+   *
+   * @param {import('./models/common.js').KafkaStringListInput} [topics] Топики возобновления.
+   * @returns {Promise<void>} Завершается после возобновления выбранных топиков.
+   */
   async resume(topics = this.pausedTopics.length > 0 ? this.pausedTopics : this.topics) {
     if (!this.running) {
       return;
@@ -158,6 +238,11 @@ class KafkaConsumer {
     });
   }
 
+  /**
+   * Останавливает запущенный loop и запускает его снова с сохранёнными настройками.
+   *
+   * @returns {Promise<void>} Завершается после остановки и повторного запуска processing loop.
+   */
   async restart() {
     if (this.running) {
       await this.stop();
@@ -165,6 +250,11 @@ class KafkaConsumer {
     await this.run();
   }
 
+  /**
+   * Останавливает processing loop, сохраняя подключение и подписку.
+   *
+   * @returns {Promise<void>} Завершается после остановки processing loop.
+   */
   async stop() {
     if (!this.running) {
       return;
@@ -179,6 +269,14 @@ class KafkaConsumer {
     });
   }
 
+  /**
+   * Останавливает loop при необходимости и отключает KafkaJS consumer.
+   *
+   * После отключения сбрасываются флаги подключения, подписки и паузы; имя,
+   * group id, topics, handler и run options сохраняются для повторного запуска.
+   *
+   * @returns {Promise<void>} Завершается после остановки и отключения KafkaJS consumer-а.
+   */
   async disconnect() {
     if (this.running) {
       await this.stop();

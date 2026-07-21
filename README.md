@@ -68,6 +68,10 @@ Kafka-инфраструктурный модуль для `nfjs`.
 При `autoCreateTopics: true` модуль проверяет и создает отсутствующие топики из `topics`, а также топики из `createConsumer(...)` и `send(...)`.
 Если `autoCreateTopicsFailFast: true`, ошибка создания топиков остановит инициализацию.
 
+У конфигурации модуля нет поля `enabled`. Для отключения добавьте `@nfjs/kafka`
+в `@nfjs/core.modules.disabled`. Поле `enabled` внутри декларации consumer-а
+управляет только этим consumer-ом.
+
 ### Базовое использование
 
 ```js
@@ -183,6 +187,38 @@ await kafka.resumeGroup('order-group');
 await kafka.restartGroup('order-group');
 ```
 
+### JSDoc-модели и language services
+
+Пакет содержит отдельную type-only точку входа `@nfjs/kafka/models`. Модели не
+создают runtime-объектов и используются TypeScript language service в VSCode, Zed
+и других редакторах с поддержкой JSDoc.
+
+```js
+/** @typedef {import('@nfjs/kafka/models').KafkaModuleConfig} KafkaModuleConfig */
+/** @typedef {import('@nfjs/kafka/models').KafkaConsumerMessageContext} KafkaConsumerMessageContext */
+/** @typedef {import('@nfjs/kafka/models').KafkaSendParams} KafkaSendParams */
+```
+
+Публичные классы и методы уже ссылаются на эти модели, поэтому подсказки работают
+без ручного импорта типов в прикладном коде. Для проверки исходников самого пакета
+используется `jsconfig.json` с `allowJs`, `checkJs`, строгим режимом и NodeNext.
+
+Основные группы моделей:
+
+• конфигурация клиента, producer, consumer, Admin API и topic defaults;
+
+• параметры и результаты отправки сообщений;
+
+• consumer handlers, массовая/module registration и управление группами;
+
+• producer/consumer interceptor contexts, hooks, filters и registry;
+
+• входные, нормализованные и результирующие модели управления топиками.
+
+Внутренняя реализация `KafkaManager` разделена по ответственности: hooks и
+interceptors, topics и Admin API, producer API, consumer registry и lifecycle.
+Публичная точка входа и имена методов при этом не меняются.
+
 ## English
 
 Kafka infrastructure module for `nfjs`.
@@ -250,6 +286,10 @@ Kafka infrastructure module for `nfjs`.
 
 With `autoCreateTopics: true`, the module ensures missing topics from `topics`, and also topics used in `createConsumer(...)` and `send(...)`.
 If `autoCreateTopicsFailFast: true`, topic creation errors fail initialization.
+
+The module configuration has no `enabled` field. To disable the module, add
+`@nfjs/kafka` to `@nfjs/core.modules.disabled`. An `enabled` field inside a
+consumer declaration controls that consumer only.
 
 ### Basic usage
 

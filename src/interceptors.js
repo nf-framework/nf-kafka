@@ -1,5 +1,16 @@
 import { isObjectWithKeys, normalizeStringArray } from './utils.js';
 
+/**
+ * Нормализует сокращённую или объектную форму producer interceptor.
+ *
+ * Отдельные options имеют приоритет над фильтрами объекта. Алиасы
+ * `onBeforeSend`/`onAfterSend` преобразуются в канонические stage hooks.
+ *
+ * @param {import('./models/interceptor.js').KafkaProducerInterceptor} interceptor Пользовательский interceptor.
+ * @param {import('./models/interceptor.js').KafkaProducerInterceptorOptions} options Опции регистрации.
+ * @param {number} id Уникальный идентификатор текущего менеджера.
+ * @returns {import('./models/interceptor.js').KafkaProducerInterceptorEntry} Запись внутреннего реестра.
+ */
 function createProducerInterceptorEntry(interceptor, options, id) {
   const objectInterceptor = typeof interceptor === 'function' ? { beforeSend: interceptor } : (interceptor || {});
   return {
@@ -15,6 +26,14 @@ function createProducerInterceptorEntry(interceptor, options, id) {
   };
 }
 
+/**
+ * Нормализует сокращённую или объектную форму consumer interceptor.
+ *
+ * @param {import('./models/interceptor.js').KafkaConsumerInterceptor} interceptor Пользовательский interceptor.
+ * @param {import('./models/interceptor.js').KafkaConsumerInterceptorOptions} options Опции регистрации.
+ * @param {number} id Уникальный идентификатор текущего менеджера.
+ * @returns {import('./models/interceptor.js').KafkaConsumerInterceptorEntry} Запись внутреннего реестра.
+ */
 function createConsumerInterceptorEntry(interceptor, options, id) {
   const objectInterceptor = typeof interceptor === 'function' ? { beforeHandle: interceptor } : (interceptor || {});
   return {
@@ -32,6 +51,13 @@ function createConsumerInterceptorEntry(interceptor, options, id) {
   };
 }
 
+/**
+ * Сравнивает контекст с необязательным точным фильтром.
+ *
+ * @param {import('./models/interceptor.js').KafkaInterceptorStringFilter|null|undefined} entryValue Фильтр записи.
+ * @param {string} contextValue Значение текущего context.
+ * @returns {boolean} Подходит ли значение.
+ */
 function matchByField(entryValue, contextValue) {
   if (entryValue === undefined || entryValue === null) {
     return true;
@@ -42,6 +68,13 @@ function matchByField(entryValue, contextValue) {
   return entryValue === contextValue;
 }
 
+/**
+ * Проверяет все producer-фильтры и пользовательский predicate.
+ *
+ * @param {import('./models/interceptor.js').KafkaProducerInterceptorEntry} entry Запись реестра.
+ * @param {import('./models/producer.js').KafkaProducerContext} context Контекст отправки.
+ * @returns {boolean} Нужно ли выполнять hook этой записи.
+ */
 function isProducerInterceptorMatched(entry, context) {
   if (!matchByField(entry.producer, context.producerName)) {
     return false;
@@ -58,6 +91,13 @@ function isProducerInterceptorMatched(entry, context) {
   return true;
 }
 
+/**
+ * Проверяет consumer, group, topic и пользовательский predicate записи.
+ *
+ * @param {import('./models/interceptor.js').KafkaConsumerInterceptorEntry} entry Запись реестра.
+ * @param {import('./models/consumer.js').KafkaConsumerMessageContext} context Контекст сообщения.
+ * @returns {boolean} Нужно ли выполнять hook.
+ */
 function isConsumerInterceptorMatched(entry, context) {
   if (!matchByField(entry.consumer, context.consumerName)) {
     return false;
@@ -77,6 +117,18 @@ function isConsumerInterceptorMatched(entry, context) {
   return true;
 }
 
+/**
+ * Последовательно выполняет подходящие producer interceptors одного этапа.
+ *
+ * Для `beforeSend` непустой объект результата объединяется с context. Вложенный
+ * `request` объединяется отдельно; возвращённые `topic` и `messages` также
+ * синхронизируются с request. Ошибка логируется и либо выбрасывается, либо
+ * подавляется согласно `swallowErrors`.
+ *
+ * @param {import('./models/interceptor.js').KafkaRunProducerInterceptorsOptions} options Параметры pipeline.
+ * @returns {Promise<void>} Завершается после последовательного выполнения всех подходящих producer interceptors.
+ * @throws {unknown} Повторно выбрасывает ошибку interceptor-а, когда `swallowErrors` отключён.
+ */
 async function runProducerInterceptors({ stage, entries, context, log, swallowErrors = false }) {
   for (const entry of entries) {
     if (!isProducerInterceptorMatched(entry, context)) {
@@ -91,20 +143,21 @@ async function runProducerInterceptors({ stage, entries, context, log, swallowEr
     try {
       const result = await hook(context);
       if (stage === 'beforeSend' && isObjectWithKeys(result)) {
-        Object.assign(context, result);
-        if (isObjectWithKeys(result.request)) {
+        const patch = /** @type {import('./models/interceptor.js').KafkaProducerContextPatch} */ (result);
+        Object.assign(context, patch);
+        if (isObjectWithKeys(patch.request)) {
           context.request = {
             ...context.request,
-            ...result.request
+            ...patch.request
           };
         }
-        if (result.topic) {
-          context.topic = result.topic;
-          context.request.topic = result.topic;
+        if (patch.topic) {
+          context.topic = patch.topic;
+          context.request.topic = patch.topic;
         }
-        if (Array.isArray(result.messages)) {
-          context.messages = result.messages;
-          context.request.messages = result.messages;
+        if (Array.isArray(patch.messages)) {
+          context.messages = patch.messages;
+          context.request.messages = patch.messages;
         }
       }
     } catch (error) {
@@ -120,6 +173,17 @@ async function runProducerInterceptors({ stage, entries, context, log, swallowEr
   }
 }
 
+/**
+ * Последовательно выполняет подходящие consumer interceptors одного этапа.
+ *
+ * Для `beforeHandle` непустой объект результата объединяется с context. Наличие
+ * собственного поля `payload` проверяется отдельно, поэтому допустимы `null`,
+ * `undefined`, `false` и другие falsy payload.
+ *
+ * @param {import('./models/interceptor.js').KafkaRunConsumerInterceptorsOptions} options Параметры pipeline.
+ * @returns {Promise<void>} Завершается после последовательного выполнения всех подходящих consumer interceptors.
+ * @throws {unknown} Повторно выбрасывает ошибку interceptor-а, когда `swallowErrors` отключён.
+ */
 async function runConsumerInterceptors({ stage, entries, context, log, swallowErrors = false }) {
   for (const entry of entries) {
     if (!isConsumerInterceptorMatched(entry, context)) {
@@ -134,9 +198,10 @@ async function runConsumerInterceptors({ stage, entries, context, log, swallowEr
     try {
       const result = await hook(context);
       if (stage === 'beforeHandle' && isObjectWithKeys(result)) {
-        Object.assign(context, result);
-        if (Object.prototype.hasOwnProperty.call(result, 'payload')) {
-          context.payload = result.payload;
+        const patch = /** @type {import('./models/interceptor.js').KafkaConsumerContextPatch} */ (result);
+        Object.assign(context, patch);
+        if (Object.prototype.hasOwnProperty.call(patch, 'payload')) {
+          context.payload = patch.payload;
         }
       }
     } catch (error) {
