@@ -7,7 +7,7 @@ import { setKafkaInternal } from './src/runtime.js';
  * Порядок загрузки NFJS-модуля.
  *
  * Kafka инициализируется после logger, потому что собственные lifecycle-сообщения
- * и KafkaJS log adapter требуют готовый `@nfjs/logger`.
+ * и Confluent logger adapter требуют готовый `@nfjs/logger`.
  *
  * @type {import('./src/models/config.js').KafkaNfModuleMeta}
  */

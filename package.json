@@ -1,7 +1,7 @@
 {
   "name": "@nfjs/kafka",
   "version": "1.0.0",
-  "description": "Kafka infrastructure module for nfjs",
+  "description": "Confluent Kafka infrastructure module for nfjs",
   "license": "MIT",
   "type": "module",
   "main": "index.js",
@@ -13,8 +13,8 @@
     "email": "yamalov.azat@live.com"
   },
   "dependencies": {
-    "@nfjs/core": "^1.0.0",
-    "kafkajs": "^2.2.4"
+    "@confluentinc/kafka-javascript": "^1.10.0",
+    "@nfjs/core": "^1.0.0"
   },
   "exports": {
     ".": "./index.js",

@@ -9,11 +9,11 @@
  * @property {string} groupId Идентификатор consumer group Kafka.
  * @property {string} topic Топик полученного сообщения.
  * @property {number} partition Номер партиции.
- * @property {import('kafkajs').KafkaMessage} message Исходное сообщение KafkaJS.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.KafkaMessage} message Исходное сообщение KafkaJS.
  * @property {string|null} key UTF-8 представление ключа.
  * @property {Record<string, unknown>} headers Заголовки с Buffer-значениями, преобразованными в UTF-8 строки.
  * @property {string|null} timestamp Timestamp Kafka либо `null`.
- * @property {() => Promise<void>} heartbeat Функция heartbeat KafkaJS.
+ * @property {() => Promise<void>} heartbeat Совместимая функция heartbeat; Confluent управляет heartbeat автоматически.
  * @property {() => () => void} pause Функция паузы текущей партиции KafkaJS.
  * @property {string|null} rawValue Исходное UTF-8 значение до JSON-разбора.
  * @property {TPayload} payload Значение после JSON-разбора и `beforeHandle`-интерцепторов.
@@ -56,14 +56,28 @@
  * @typedef {object} KafkaConsumerRunOptions
  * @property {KafkaConsumerHandler} [handler] Новый handler для последующих сообщений.
  * @property {boolean} [parseJson] Включить или выключить JSON-разбор.
- * @property {import('kafkajs').ConsumerRunConfig} [run] Частичное обновление сохранённых настроек KafkaJS.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.ConsumerRunConfig} [run] Частичное обновление сохранённых настроек KafkaJS.
  */
 
 /**
- * Опции подписки, применяемые отдельно к каждому топику.
+ * Опции подписки на список топиков.
  *
  * @typedef {object} KafkaConsumerSubscribeOptions
- * @property {boolean} [fromBeginning] Читать топик с начала при отсутствии сохранённого offset.
+ * @property {boolean} [replace] Заменить текущую подписку вместо добавления топиков.
+ */
+
+/**
+ * Низкоуровневая конфигурация Confluent consumer.
+ *
+ * `groupId` можно оставить в верхнем контракте `createConsumer`; менеджер поместит
+ * его в `consumer.kafkaJS.groupId`. Остальные KafkaJS-compatible поля также
+ * задаются внутри `kafkaJS`, нативные поля `librdkafka` — снаружи.
+ *
+ * @typedef {Omit<import('@confluentinc/kafka-javascript').KafkaJS.ConsumerConstructorConfig, 'kafkaJS'> & {
+ *   kafkaJS?: Omit<import('@confluentinc/kafka-javascript').KafkaJS.ConsumerConfig, 'groupId'> & {
+ *     groupId?: string
+ *   }
+ * }} KafkaConsumerClientConfig
  */
 
 /**
@@ -81,9 +95,9 @@
  * @property {boolean} [parseJson] Разбирать UTF-8 значение через `JSON.parse`; по умолчанию `true`.
  * @property {boolean} [autoStart] Подписать и запустить consumer сразу.
  * @property {boolean} [autoConnect] Только подключить consumer, если `autoStart` не включён.
- * @property {KafkaConsumerSubscribeOptions} [subscribe] Опции подписки KafkaJS.
- * @property {import('kafkajs').ConsumerRunConfig} [run] Опции цикла KafkaJS.
- * @property {Omit<import('kafkajs').ConsumerConfig, 'groupId'>} [consumer] Низкоуровневые настройки KafkaJS без group id.
+ * @property {KafkaConsumerSubscribeOptions} [subscribe] Опции подписки Confluent.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.ConsumerRunConfig} [run] Только обработчики и concurrency-настройки processing loop.
+ * @property {KafkaConsumerClientConfig} [consumer] KafkaJS-compatible блок и нативные настройки Confluent consumer.
  */
 
 /**
@@ -92,13 +106,14 @@
  * @typedef {object} KafkaConsumerConstructorOptions
  * @property {import('../manager.js').KafkaManager} manager Владеющий менеджер.
  * @property {string} name Локальное имя consumer.
- * @property {import('kafkajs').Consumer} consumer Низкоуровневый KafkaJS consumer.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} consumer Первый низкоуровневый Confluent consumer.
+ * @property {() => import('@confluentinc/kafka-javascript').KafkaJS.Consumer} createConsumer Фабрика для повторного запуска после disconnect.
  * @property {string} groupId Идентификатор consumer group Kafka.
  * @property {string[]} [topics] Нормализованные топики.
  * @property {KafkaConsumerHandler} [handler] Прикладной handler.
  * @property {boolean} [parseJson] Флаг JSON-разбора.
  * @property {KafkaConsumerSubscribeOptions} [subscribeOptions] Сохранённые опции подписки.
- * @property {import('kafkajs').ConsumerRunConfig} [runOptions] Сохранённые опции KafkaJS run.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.ConsumerRunConfig} [runOptions] Сохранённые опции KafkaJS run.
  */
 
 /**
@@ -120,8 +135,8 @@
  * @property {boolean} [autoStart] Запустить consumer после создания.
  * @property {boolean} [autoConnect] Подключить consumer без запуска.
  * @property {KafkaConsumerSubscribeOptions} [subscribe] Опции подписки.
- * @property {import('kafkajs').ConsumerRunConfig} [run] Опции цикла KafkaJS.
- * @property {Omit<import('kafkajs').ConsumerConfig, 'groupId'>} [consumer] Низкоуровневые настройки KafkaJS.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.ConsumerRunConfig} [run] Опции цикла KafkaJS.
+ * @property {KafkaConsumerClientConfig} [consumer] KafkaJS-compatible блок и нативные настройки Confluent consumer.
  */
 
 /**
@@ -254,7 +269,7 @@
 /**
  * Аргумент внутренней обработки KafkaJS eachMessage.
  *
- * @typedef {import('kafkajs').EachMessagePayload & {
+ * @typedef {import('@confluentinc/kafka-javascript').KafkaJS.EachMessagePayload & {
  *   consumerName: string,
  *   groupId: string,
  *   parseJson: boolean,

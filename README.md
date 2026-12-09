@@ -2,39 +2,57 @@
 
 ## Русский
 
-Kafka-инфраструктурный модуль для `nfjs`.
+Kafka-инфраструктурный модуль для NFJS на базе KafkaJS-compatible API пакета
+[`@confluentinc/kafka-javascript`](https://github.com/confluentinc/confluent-kafka-javascript).
+Клиент использует `librdkafka`, сохраняя прикладной API `KafkaManager`.
 
 ### Возможности
 
-- singleton API `getKafka()` (`KafkaManager`);
-- API продюсера:
-  - `createProducer(name, options)`
-  - `getProducer(name)`
-  - `send(params)`
-- API консьюмера:
-  - `createConsumer(options)`
-  - `registerConsumerHandler(name, handler, options)`
-  - `registerConsumerHandlers(handlers, options)`
-  - `registerConsumers(definitions, options)`
-  - `registerModuleConsumers({ handlers, consumers, overrideHandlers, failFast })`
-  - `getConsumer(name)`
-  - `removeConsumer(name)`
-  - `getConsumersByGroup(groupId)`
-  - `pauseGroup(groupId, options)`
-  - `resumeGroup(groupId, options)`
-  - `restartGroup(groupId, options)`
-- интерцепторы producer/consumer pipeline;
-- регистрация интерцепторов через hooks (для модулей-расширений).
+• singleton `getKafka()` с экземпляром `KafkaManager`;
 
-### Конфигурация (`config.json`)
+• именованные producer и consumer;
+
+• JSON-сериализация и разбор сообщений;
+
+• декларативная регистрация consumer через NFJS hooks;
+
+• producer/consumer interceptors;
+
+• создание топиков через Admin API;
+
+• пауза, возобновление и перезапуск локальных consumer одной Kafka group;
+
+• корректное пересоздание одноразовых Confluent clients после `disconnect()`.
+
+### Установка
+
+```bash
+npm install @nfjs/kafka
+```
+
+Модуль напрямую зависит от `@confluentinc/kafka-javascript`. Пакет устанавливает
+готовую нативную сборку `librdkafka` для поддерживаемых Node.js и платформ. Текущие
+требования перечислены в
+[официальном README Confluent](https://github.com/confluentinc/confluent-kafka-javascript#requirements).
+
+### Конфигурация
+
+KafkaJS-совместимые параметры всегда находятся в блоке `kafkaJS`. Нативные
+параметры `librdkafka` находятся рядом с ним на верхнем уровне соответствующего
+client config.
 
 ```json
 {
   "@nfjs/kafka": {
     "client": {
-      "clientId": "nfjs-demo",
-      "brokers": ["localhost:9092"]
+      "kafkaJS": {
+        "clientId": "nfjs-demo",
+        "brokers": ["localhost:9092"],
+        "requestTimeout": 30000
+      },
+      "socket.keepalive.enable": true
     },
+    "admin": {},
     "autoCreateTopics": true,
     "autoCreateTopicsFailFast": false,
     "topicDefaults": {
@@ -46,17 +64,30 @@ Kafka-инфраструктурный модуль для `nfjs`.
     ],
     "producers": {
       "default": {
-        "allowAutoTopicCreation": true
+        "kafkaJS": {
+          "allowAutoTopicCreation": true,
+          "acks": -1,
+          "compression": "none",
+          "timeout": 30000
+        },
+        "linger.ms": 0
       }
     },
     "consumers": {
       "default": {
         "parseJson": true,
+        "consumer": {
+          "kafkaJS": {
+            "fromBeginning": false,
+            "autoCommit": true,
+            "autoCommitInterval": 5000
+          }
+        },
         "subscribe": {
-          "fromBeginning": false
+          "replace": true
         },
         "run": {
-          "autoCommit": true
+          "partitionsConsumedConcurrently": 1
         }
       }
     },
@@ -65,79 +96,167 @@ Kafka-инфраструктурный модуль для `nfjs`.
 }
 ```
 
-При `autoCreateTopics: true` модуль проверяет и создает отсутствующие топики из `topics`, а также топики из `createConsumer(...)` и `send(...)`.
-Если `autoCreateTopicsFailFast: true`, ошибка создания топиков остановит инициализацию.
+Bootstrap brokers можно задать нативно:
 
-У конфигурации модуля нет поля `enabled`. Для отключения добавьте `@nfjs/kafka`
-в `@nfjs/core.modules.disabled`. Поле `enabled` внутри декларации consumer-а
-управляет только этим consumer-ом.
+```json
+{
+  "@nfjs/kafka": {
+    "client": {
+      "bootstrap.servers": "kafka-1:9092,kafka-2:9092",
+      "client.id": "nfjs-demo"
+    }
+  }
+}
+```
 
-### Базовое использование
+Без `client.kafkaJS.brokers` и `client["bootstrap.servers"]` менеджер запускается
+в пассивном режиме. Hooks и registries доступны, но попытка создать Kafka resource
+завершается явной ошибкой.
+
+`autoCreateTopics: true` включает проверку топиков из `topics`, `createConsumer(...)`
+и `send(...)`. `autoCreateTopicsFailFast: true` прерывает инициализацию при ошибке
+предварительного создания.
+
+У конфигурации модуля нет поля `enabled`. Для отключения добавьте `@nfjs/kafka` в
+`@nfjs/core.modules.disabled`. Поле `enabled` внутри consumer declaration управляет
+только этой декларацией.
+
+### Producer
+
+```js
+import { getKafka } from '@nfjs/kafka';
+
+const kafka = getKafka();
+
+await kafka.send({
+  topic: 'order.created',
+  key: 'order-1001',
+  value: { id: 1001, amount: 4200 },
+  headers: {
+    'x-source': 'orders'
+  }
+});
+
+const auditProducer = await kafka.createProducer('audit', {
+  producer: {
+    kafkaJS: {
+      acks: -1,
+      compression: 'gzip'
+    },
+    'linger.ms': 0
+  }
+});
+
+await auditProducer.sendJSON({
+  topic: 'audit.event',
+  value: { action: 'order-created', orderId: 1001 }
+});
+```
+
+`acks`, `compression` и `timeout` задаются в `producer.kafkaJS` при создании
+producer. Передача этих полей в `send(...)` отклоняется с путём миграции.
+
+`KafkaManager.send(...)` возвращает promise отправки. При последовательном
+`await` для каждого сообщения Confluent рекомендует установить нативный
+`"linger.ms": 0`. Для batching можно запускать несколько отправок до ожидания их
+promises.
+
+### Consumer
 
 ```js
 import { getKafka } from '@nfjs/kafka';
 import { getLogger } from '@nfjs/logger';
 
 const kafka = getKafka();
-
-await kafka.send({
-  topic: 'order.created',
-  value: { id: 1001, amount: 4200 },
-  json: true
-});
+const logger = getLogger('orders');
 
 await kafka.createConsumer({
   name: 'order-created-consumer',
-  groupId: 'order-group',
+  groupId: 'orders',
   topics: ['order.created'],
-  autoStart: true,
-  handler: async (payload, ctx) => {
-    const logger = getLogger('my-module');
-    logger.info({ payload, topic: ctx.topic }, 'message received');
-  }
-});
-
-await kafka.registerModuleConsumers({
-  handlers: {
-    'order-created': {
-      handler: async (payload, ctx) => {
-        const logger = getLogger('my-module');
-        logger.info({ payload, topic: ctx.topic }, 'message received');
-      },
-      consumer: {
-        groupId: 'order-group',
-        topics: ['order.created'],
-        autoStart: true,
-        parseJson: true
-      }
+  consumer: {
+    kafkaJS: {
+      fromBeginning: false,
+      autoCommit: true,
+      autoCommitInterval: 5000
     }
+  },
+  subscribe: {
+    replace: true
+  },
+  run: {
+    partitionsConsumedConcurrently: 2
+  },
+  autoStart: true,
+  handler: async (payload, context) => {
+    logger.info({
+      payload,
+      topic: context.topic,
+      partition: context.partition
+    }, 'message received');
   }
 });
 ```
 
-### Интерцепторы
+`groupId` остаётся верхним полем API модуля. Менеджер помещает его в
+`consumer.kafkaJS.groupId` перед созданием низкоуровневого client. Его также можно
+задать напрямую внутри `consumer.kafkaJS`.
 
-Основной hook: `kafkaInterceptors`.
+`fromBeginning`, `autoCommit` и `autoCommitInterval` задаются в
+`consumer.kafkaJS`. `subscribe.fromBeginning`, `run.autoCommit` и
+`run.autoCommitInterval` отклоняются. `autoCommitThreshold` Confluent не
+поддерживает.
 
-Дополнительно:
+Heartbeat выполняется `librdkafka` автоматически. Совместимая `context.heartbeat`
+остаётся доступной пользовательскому handler.
 
-- `kafkaProducerInterceptors`
-- `kafkaConsumerInterceptors`
-- `kafkaConsumers`
+### Регистрация consumer модуля
 
-Пример:
+```js
+import { getKafka } from '@nfjs/kafka';
+
+const kafka = getKafka();
+
+await kafka.registerModuleConsumers({
+  handlers: {
+    'order-created': {
+      handler: async (payload, context) => {
+        // обработка сообщения
+      },
+      consumer: {
+        groupId: 'orders',
+        topics: ['order.created'],
+        consumer: {
+          kafkaJS: {
+            fromBeginning: false,
+            autoCommit: true
+          }
+        },
+        autoStart: true,
+        parseJson: true
+      }
+    }
+  },
+  failFast: true
+});
+```
+
+### Hooks и interceptors
+
+Доступны hooks `kafkaInterceptors`, `kafkaProducerInterceptors`,
+`kafkaConsumerInterceptors` и `kafkaConsumers`.
 
 ```js
 import { api } from '@nfjs/core';
 
-api.addHook('kafkaInterceptors', (registry) => {
+api.addHook('kafkaInterceptors', (_manager, registry) => {
   registry.addProducerInterceptor({
     name: 'trace-headers',
-    beforeSend(ctx) {
-      ctx.request.messages = ctx.request.messages.map((m) => ({
-        ...m,
+    beforeSend(context) {
+      context.request.messages = context.request.messages.map((message) => ({
+        ...message,
         headers: {
-          ...(m.headers || {}),
+          ...(message.headers || {}),
           'x-trace-id': 'trace-id-placeholder'
         }
       }));
@@ -146,52 +265,108 @@ api.addHook('kafkaInterceptors', (registry) => {
 
   registry.addConsumerInterceptor({
     name: 'consume-metrics',
-    afterHandle(ctx) {
-      return ctx;
+    afterHandle(context) {
+      return context;
     }
   });
 });
 
-api.addHook('kafkaConsumers', (registry) => {
-  registry.addHandlers({
-    'order-created': async (payload, ctx) => {
-      // ...
-    }
+api.addHook('kafkaConsumers', (_manager, registry) => {
+  registry.addHandler('order-created', async (payload, context) => {
+    // обработка сообщения
   });
 
-  registry.addConsumers([
-    {
-      name: 'order-created-consumer',
-      enabled: true,
-      handler: 'order-created',
-      groupId: 'order-group',
-      topics: ['order.created'],
-      autoStart: true
-    }
-  ], { failFast: true });
+  registry.addConsumer({
+    name: 'order-created-consumer',
+    handler: 'order-created',
+    groupId: 'orders',
+    topics: ['order.created'],
+    consumer: {
+      kafkaJS: {
+        autoCommit: true
+      }
+    },
+    autoStart: true
+  }, { failFast: true });
 });
 ```
 
-### Управление группой консьюмеров
+### Lifecycle consumer
+
+Confluent KafkaJS-compatible API не реализует `consumer.stop()`. Поэтому
+`KafkaConsumer.stop()` внутри модуля выполняет полный `disconnect()`. Следующий
+`start()` или `restart()` создаёт новый низкоуровневый consumer, подключается и
+восстанавливает подписку.
 
 ```js
-import { getKafka } from '@nfjs/kafka';
+const consumer = kafka.getConsumer('order-created-consumer');
 
-const kafka = getKafka();
+await consumer.stop();
+await consumer.start();
 
-await kafka.pauseGroup('order-group');
-// ... техническая пауза
-await kafka.resumeGroup('order-group');
-
-// или полный перезапуск running-консьюмеров группы
-await kafka.restartGroup('order-group');
+await kafka.pauseGroup('orders');
+await kafka.resumeGroup('orders');
+await kafka.restartGroup('orders');
 ```
 
-### JSDoc-модели и language services
+`pause()` и `resume()` вызываются после присоединения consumer к group. Внутри
+`eachMessage`/`eachBatch` это условие уже выполнено.
 
-Пакет содержит отдельную type-only точку входа `@nfjs/kafka/models`. Модели не
-создают runtime-объектов и используются TypeScript language service в VSCode, Zed
-и других редакторах с поддержкой JSDoc.
+`KafkaManager.close()` последовательно отключает consumer, producer и Admin.
+Producer и consumer object у Confluent одноразовые относительно `connect()`, поэтому
+сохранённые обёртки модуля пересоздают низкоуровневый client при следующем запуске.
+
+### Обработка ошибок
+
+Проверяйте `error.code`, а не имя класса ошибки:
+
+```js
+import { KafkaJS } from '@nfjs/kafka';
+
+try {
+  await kafka.send({
+    topic: 'order.created',
+    value: { id: 1001 }
+  });
+} catch (error) {
+  if (!KafkaJS.isKafkaJSError(error)) {
+    throw error;
+  }
+  if (error.code === KafkaJS.ErrorCodes.ERR__QUEUE_FULL) {
+    // локальная очередь producer заполнена
+  }
+  throw error;
+}
+```
+
+Для `KafkaJSAggregateError` проверяйте коды отдельных ошибок в `error.errors`.
+
+### Миграция с KafkaJS-реализации модуля
+
+Изменения соответствуют
+[официальному гайду Confluent](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md#kafkajs).
+
+| Было | Стало |
+| --- | --- |
+| dependency `kafkajs` | `@confluentinc/kafka-javascript` |
+| `brokers`, `clientId`, `client.brokers`, `client.clientId` | `client.kafkaJS.brokers`, `client.kafkaJS.clientId` |
+| `producers.<name>.acks` | `producers.<name>.kafkaJS.acks` |
+| `send({ acks, compression, timeout })` | параметры в `producer.kafkaJS` |
+| `subscribe.fromBeginning` | `consumer.kafkaJS.fromBeginning` |
+| `run.autoCommit`, `run.autoCommitInterval` | `consumer.kafkaJS.autoCommit`, `consumer.kafkaJS.autoCommitInterval` |
+| `run.autoCommitThreshold` | удалить, не поддерживается |
+| `consumer.stop()` | disconnect и пересоздание client при следующем start |
+| `client.logCreator` | `client.kafkaJS.logger`; NFJS adapter ставится автоматически |
+| `Admin.createTopics({ waitForLeaders })` | параметр удалён как неподдерживаемый |
+| проверки `error.name`/`instanceof` | проверки `error.code` |
+
+Смешанная старая и новая конфигурация не нормализуется автоматически. Модуль
+возвращает явную ошибку с целевым путём параметра.
+
+### JSDoc-модели
+
+Type-only subpath `@nfjs/kafka/models` экспортирует конфигурацию, параметры и
+результаты публичного API:
 
 ```js
 /** @typedef {import('@nfjs/kafka/models').KafkaModuleConfig} KafkaModuleConfig */
@@ -199,209 +374,112 @@ await kafka.restartGroup('order-group');
 /** @typedef {import('@nfjs/kafka/models').KafkaSendParams} KafkaSendParams */
 ```
 
-Публичные классы и методы уже ссылаются на эти модели, поэтому подсказки работают
-без ручного импорта типов в прикладном коде. Для проверки исходников самого пакета
-используется `jsconfig.json` с `allowJs`, `checkJs`, строгим режимом и NodeNext.
+Проверка JavaScript-типов пакета:
 
-Основные группы моделей:
+```bash
+npx tsc -p jsconfig.json
+```
 
-• конфигурация клиента, producer, consumer, Admin API и topic defaults;
+Тесты:
 
-• параметры и результаты отправки сообщений;
-
-• consumer handlers, массовая/module registration и управление группами;
-
-• producer/consumer interceptor contexts, hooks, filters и registry;
-
-• входные, нормализованные и результирующие модели управления топиками.
-
-Внутренняя реализация `KafkaManager` разделена по ответственности: hooks и
-interceptors, topics и Admin API, producer API, consumer registry и lifecycle.
-Публичная точка входа и имена методов при этом не меняются.
+```bash
+npm test
+```
 
 ## English
 
-Kafka infrastructure module for `nfjs`.
+Kafka infrastructure module for NFJS, backed by the KafkaJS-compatible API of
+[`@confluentinc/kafka-javascript`](https://github.com/confluentinc/confluent-kafka-javascript)
+and `librdkafka`.
 
-### Features
+### Configuration
 
-- singleton API `getKafka()` (`KafkaManager`);
-- Producer API:
-  - `createProducer(name, options)`
-  - `getProducer(name)`
-  - `send(params)`
-- Consumer API:
-  - `createConsumer(options)`
-  - `registerConsumerHandler(name, handler, options)`
-  - `registerConsumerHandlers(handlers, options)`
-  - `registerConsumers(definitions, options)`
-  - `registerModuleConsumers({ handlers, consumers, overrideHandlers, failFast })`
-  - `getConsumer(name)`
-  - `removeConsumer(name)`
-  - `getConsumersByGroup(groupId)`
-  - `pauseGroup(groupId, options)`
-  - `resumeGroup(groupId, options)`
-  - `restartGroup(groupId, options)`
-- Producer/consumer pipeline interceptors;
-- Hook-based interceptor registration for extension modules.
-
-### Configuration (`config.json`)
+KafkaJS-compatible settings belong in `kafkaJS`; native `librdkafka` settings stay
+next to that block:
 
 ```json
 {
   "@nfjs/kafka": {
     "client": {
-      "clientId": "nfjs-demo",
-      "brokers": ["localhost:9092"]
+      "kafkaJS": {
+        "clientId": "nfjs-demo",
+        "brokers": ["localhost:9092"]
+      },
+      "socket.keepalive.enable": true
     },
-    "autoCreateTopics": true,
-    "autoCreateTopicsFailFast": false,
-    "topicDefaults": {
-      "numPartitions": 1,
-      "replicationFactor": 1
-    },
-    "topics": [
-      { "topic": "main.test" }
-    ],
     "producers": {
       "default": {
-        "allowAutoTopicCreation": true
+        "kafkaJS": {
+          "acks": -1,
+          "compression": "none",
+          "timeout": 30000
+        },
+        "linger.ms": 0
       }
     },
     "consumers": {
       "default": {
-        "parseJson": true,
+        "consumer": {
+          "kafkaJS": {
+            "fromBeginning": false,
+            "autoCommit": true,
+            "autoCommitInterval": 5000
+          }
+        },
         "subscribe": {
-          "fromBeginning": false
+          "replace": true
         },
         "run": {
-          "autoCommit": true
+          "partitionsConsumedConcurrently": 1
         }
       }
-    },
-    "autoShutdown": true
+    }
   }
 }
 ```
 
-With `autoCreateTopics: true`, the module ensures missing topics from `topics`, and also topics used in `createConsumer(...)` and `send(...)`.
-If `autoCreateTopicsFailFast: true`, topic creation errors fail initialization.
+Native bootstrap configuration is also accepted through
+`client["bootstrap.servers"]`. Without either form the manager initializes in
+passive mode.
 
-The module configuration has no `enabled` field. To disable the module, add
-`@nfjs/kafka` to `@nfjs/core.modules.disabled`. An `enabled` field inside a
-consumer declaration controls that consumer only.
-
-### Basic usage
+### Producer and consumer
 
 ```js
 import { getKafka } from '@nfjs/kafka';
-import { getLogger } from '@nfjs/logger';
 
 const kafka = getKafka();
 
 await kafka.send({
   topic: 'order.created',
-  value: { id: 1001, amount: 4200 },
-  json: true
+  value: { id: 1001 }
 });
 
 await kafka.createConsumer({
   name: 'order-created-consumer',
-  groupId: 'order-group',
+  groupId: 'orders',
   topics: ['order.created'],
+  consumer: {
+    kafkaJS: {
+      fromBeginning: false,
+      autoCommit: true
+    }
+  },
   autoStart: true,
-  handler: async (payload, ctx) => {
-    const logger = getLogger('my-module');
-    logger.info({ payload, topic: ctx.topic }, 'message received');
-  }
-});
-
-await kafka.registerModuleConsumers({
-  handlers: {
-    'order-created': {
-      handler: async (payload, ctx) => {
-        const logger = getLogger('my-module');
-        logger.info({ payload, topic: ctx.topic }, 'message received');
-      },
-      consumer: {
-        groupId: 'order-group',
-        topics: ['order.created'],
-        autoStart: true,
-        parseJson: true
-      }
-    }
+  handler: async (payload, context) => {
+    // handle message
   }
 });
 ```
 
-### Interceptors
+Set `acks`, `compression`, and `timeout` in `producer.kafkaJS`, not per `send()`.
+Set `fromBeginning`, `autoCommit`, and `autoCommitInterval` in
+`consumer.kafkaJS`, not in `subscribe` or `run`. `autoCommitThreshold` is not
+supported.
 
-Primary hook: `kafkaInterceptors`.
+`KafkaConsumer.stop()` disconnects the Confluent consumer because its compatible
+API does not implement `consumer.stop()`. The NFJS wrapper creates a new underlying
+client on the next `start()` or `restart()`.
 
-Optional aliases:
-
-- `kafkaProducerInterceptors`
-- `kafkaConsumerInterceptors`
-- `kafkaConsumers`
-
-Example:
-
-```js
-import { api } from '@nfjs/core';
-
-api.addHook('kafkaInterceptors', (registry) => {
-  registry.addProducerInterceptor({
-    name: 'trace-headers',
-    beforeSend(ctx) {
-      ctx.request.messages = ctx.request.messages.map((m) => ({
-        ...m,
-        headers: {
-          ...(m.headers || {}),
-          'x-trace-id': 'trace-id-placeholder'
-        }
-      }));
-    }
-  });
-
-  registry.addConsumerInterceptor({
-    name: 'consume-metrics',
-    afterHandle(ctx) {
-      return ctx;
-    }
-  });
-});
-
-api.addHook('kafkaConsumers', (registry) => {
-  registry.addHandlers({
-    'order-created': async (payload, ctx) => {
-      // ...
-    }
-  });
-
-  registry.addConsumers([
-    {
-      name: 'order-created-consumer',
-      enabled: true,
-      handler: 'order-created',
-      groupId: 'order-group',
-      topics: ['order.created'],
-      autoStart: true
-    }
-  ], { failFast: true });
-});
-```
-
-### Consumer group control
-
-```js
-import { getKafka } from '@nfjs/kafka';
-
-const kafka = getKafka();
-
-await kafka.pauseGroup('order-group');
-// ... maintenance window
-await kafka.resumeGroup('order-group');
-
-// or full restart of running consumers in the group
-await kafka.restartGroup('order-group');
-```
+For the full migration matrix, lifecycle details, hook examples, error handling,
+and type entry points, see the Russian section above and the
+[official Confluent migration guide](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md#kafkajs).

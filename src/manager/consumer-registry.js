@@ -1,6 +1,6 @@
 import { KafkaProducerApiManager } from './producer-api.js';
 import { KafkaConsumer } from '../consumer.js';
-import { normalizeHeaders, normalizeStringArray } from '../utils.js';
+import { mergeKafkaClientConfig, normalizeHeaders, normalizeStringArray } from '../utils.js';
 
 /**
  * @typedef {import('../models/consumer.js').KafkaConsumerHandler} KafkaConsumerHandler
@@ -306,18 +306,30 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
     const defaults = this.config?.consumers?.default || {};
     const named = this.config?.consumers?.[name] || {};
 
-    const groupId = options.groupId || named.groupId || defaults.groupId;
-    if (!groupId) {
+    const mergedConsumerOptions = mergeKafkaClientConfig(
+      defaults.consumer,
+      named.consumer,
+      options.consumer
+    );
+    const kafkaJsConsumerOptions = /** @type {Record<string, unknown>} */ (
+      mergedConsumerOptions.kafkaJS || {}
+    );
+    const groupIdValue = options.groupId
+      || kafkaJsConsumerOptions.groupId
+      || named.groupId
+      || defaults.groupId;
+    if (typeof groupIdValue !== 'string' || groupIdValue.trim().length === 0) {
       throw new Error(`Kafka consumer "${name}" requires groupId`);
     }
-
-    /** @type {Omit<import('kafkajs').ConsumerConfig, 'groupId'> & {groupId?: string}} */
-    const consumerOptions = {
-      ...(defaults.consumer || {}),
-      ...(named.consumer || {}),
-      ...(options.consumer || {})
-    };
-    delete consumerOptions.groupId;
+    const groupId = groupIdValue.trim();
+    kafkaJsConsumerOptions.groupId = groupId;
+    if (this.usesDefaultKafkaJsLogger && kafkaJsConsumerOptions.logger === undefined) {
+      kafkaJsConsumerOptions.logger = this._createKafkaJsLogger();
+    }
+    mergedConsumerOptions.kafkaJS = kafkaJsConsumerOptions;
+    const consumerOptions = /** @type {import('@confluentinc/kafka-javascript').KafkaJS.ConsumerConstructorConfig} */ (
+      mergedConsumerOptions
+    );
 
     const subscribeOptions = {
       ...(defaults.subscribe || {}),
@@ -337,15 +349,14 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
     const handler = options.handler || named.handler;
 
     const kafka = this._getRequiredClient();
-    const consumer = kafka.consumer({
-      groupId,
-      ...consumerOptions
-    });
+    const createConsumer = () => kafka.consumer(consumerOptions);
+    const consumer = createConsumer();
 
     const channel = new KafkaConsumer({
       manager: /** @type {import('../manager.js').KafkaManager} */ (/** @type {unknown} */ (this)),
       name,
       consumer,
+      createConsumer,
       groupId,
       topics,
       handler,

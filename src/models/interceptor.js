@@ -25,7 +25,7 @@
  * @typedef {Partial<import('./producer.js').KafkaProducerContext> & {
  *   request?: Partial<import('./producer.js').KafkaProducerRequest>,
  *   topic?: string,
- *   messages?: import('kafkajs').Message[]
+ *   messages?: import('@confluentinc/kafka-javascript').KafkaJS.Message[]
  * }} KafkaProducerContextPatch
  */
 

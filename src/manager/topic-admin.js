@@ -1,5 +1,23 @@
 import { KafkaHooksInterceptorsManager } from './hooks-interceptors.js';
-import { normalizeBrokers } from '../utils.js';
+import { mergeKafkaClientConfig, validateKafkaBrokers } from '../utils.js';
+
+/** KafkaJS-совместимые common keys, которые Confluent требует помещать в `kafkaJS`. */
+const COMMON_KAFKA_JS_KEYS = [
+  'brokers',
+  'clientId',
+  'ssl',
+  'sasl',
+  'connectionTimeout',
+  'authenticationTimeout',
+  'requestTimeout',
+  'enforceRequestTimeout',
+  'retry',
+  'socketFactory',
+  'reauthenticationThreshold',
+  'logLevel',
+  'logger',
+  'logCreator'
+];
 
 /**
  * @typedef {import('../models/topic.js').KafkaTopicsInput} KafkaTopicsInput
@@ -27,8 +45,13 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
       return;
     }
 
-    await this.admin.disconnect();
-    this.adminConnected = false;
+    const admin = this.admin;
+    try {
+      await admin.disconnect();
+    } finally {
+      this.admin = null;
+      this.adminConnected = false;
+    }
   }
 
   /**
@@ -88,7 +111,6 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
 
     if (topicsToCreate.length > 0) {
       await admin.createTopics({
-        waitForLeaders: true,
         topics: topicsToCreate
       });
     }
@@ -117,41 +139,67 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   }
 
   /**
-   * Строит строгий KafkaJS client config из NFJS-конфигурации.
+   * Строит строгую конфигурацию Confluent client из NFJS-конфигурации.
    *
-   * Поддерживаются корневые алиасы `brokers` и `clientId`; остальные параметры
-   * KafkaJS читаются только из `client`. Если `logCreator` не передан, подключается
-   * адаптер NFJS logger.
+   * KafkaJS-совместимые поля разрешены только в `client.kafkaJS`. Нативные поля
+   * `librdkafka`, включая `bootstrap.servers`, остаются снаружи этого блока. Если
+   * пользовательский `logger` не передан, подключается адаптер NFJS logger.
    *
-   * @returns {import('kafkajs').KafkaConfig} Нормализованная конфигурация KafkaJS.
+   * @returns {import('@confluentinc/kafka-javascript').KafkaJS.CommonConstructorConfig} Нормализованная конфигурация Confluent.
+   * @throws {TypeError|Error} Если конфигурация имеет старую или некорректную форму.
    */
   _buildClientConfig() {
-    const client = this.config?.client || {};
-    const brokers = normalizeBrokers(client.brokers || this.config?.brokers);
-
-    /** @type {import('kafkajs').KafkaConfig} */
-    const result = {
-      clientId: client.clientId || this.config?.clientId || 'nfjs',
-      brokers
-    };
-
-    if (client.ssl !== undefined) result.ssl = client.ssl;
-    if (client.sasl !== undefined) result.sasl = client.sasl;
-    if (client.connectionTimeout !== undefined) result.connectionTimeout = client.connectionTimeout;
-    if (client.authenticationTimeout !== undefined) result.authenticationTimeout = client.authenticationTimeout;
-    if (client.reauthenticationThreshold !== undefined) result.reauthenticationThreshold = client.reauthenticationThreshold;
-    if (client.requestTimeout !== undefined) result.requestTimeout = client.requestTimeout;
-    if (client.enforceRequestTimeout !== undefined) result.enforceRequestTimeout = client.enforceRequestTimeout;
-    if (client.retry !== undefined) result.retry = client.retry;
-    if (client.socketFactory !== undefined) result.socketFactory = client.socketFactory;
-    if (client.logLevel !== undefined) result.logLevel = client.logLevel;
-    if (client.logCreator !== undefined) result.logCreator = client.logCreator;
-
-    if (result.logCreator === undefined) {
-      result.logCreator = this._createKafkaJsLogCreator();
+    for (const key of ['brokers', 'clientId']) {
+      if (Object.prototype.hasOwnProperty.call(this.config || {}, key)) {
+        throw new Error(`Kafka module option "${key}" must be moved to "client.kafkaJS.${key}" for @confluentinc/kafka-javascript`);
+      }
+    }
+    const result = mergeKafkaClientConfig(this.config?.client);
+    for (const key of COMMON_KAFKA_JS_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(result, key)) {
+        if (key === 'logCreator') {
+          throw new Error('Kafka client option "client.logCreator" is not supported; provide "client.kafkaJS.logger"');
+        }
+        throw new Error(`Kafka client option "client.${key}" must be moved to "client.kafkaJS.${key}" for @confluentinc/kafka-javascript`);
+      }
     }
 
-    return result;
+    const kafkaJS = /** @type {Record<string, unknown>} */ (result.kafkaJS || {});
+    if (Object.prototype.hasOwnProperty.call(kafkaJS, 'logCreator')) {
+      throw new Error('Kafka client option "client.kafkaJS.logCreator" is not supported; provide "client.kafkaJS.logger"');
+    }
+
+    const brokers = validateKafkaBrokers(kafkaJS.brokers);
+    if (kafkaJS.brokers !== undefined) {
+      kafkaJS.brokers = brokers;
+    }
+    if (kafkaJS.logger === undefined) {
+      kafkaJS.logger = this._createKafkaJsLogger();
+      this.usesDefaultKafkaJsLogger = true;
+    } else {
+      this.usesDefaultKafkaJsLogger = false;
+    }
+    result.kafkaJS = kafkaJS;
+
+    const nativeBrokers = result['bootstrap.servers'];
+    if (nativeBrokers !== undefined && (typeof nativeBrokers !== 'string' || nativeBrokers.trim().length === 0)) {
+      throw new TypeError('Kafka client configuration "client[\"bootstrap.servers\"]" must be a non-empty string');
+    }
+
+    return /** @type {import('@confluentinc/kafka-javascript').KafkaJS.CommonConstructorConfig} */ (result);
+  }
+
+  /**
+   * Определяет, содержит ли конфигурация bootstrap brokers.
+   *
+   * @returns {boolean} `true` для `kafkaJS.brokers` или нативного `bootstrap.servers`.
+   */
+  _hasConfiguredClient() {
+    const kafkaJS = this.clientConfig?.kafkaJS;
+    const kafkaJsBrokers = Array.isArray(kafkaJS?.brokers) ? kafkaJS.brokers : [];
+    const nativeBrokers = this.clientConfig?.['bootstrap.servers'];
+    return kafkaJsBrokers.length > 0
+      || (typeof nativeBrokers === 'string' && nativeBrokers.trim().length > 0);
   }
 
   /**
@@ -280,17 +328,32 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   /**
    * Возвращает подключённый общий KafkaJS Admin client.
    *
-   * @returns {Promise<import('kafkajs').Admin>} Подключённый Admin client.
+   * @returns {Promise<import('@confluentinc/kafka-javascript').KafkaJS.Admin>} Подключённый Admin client.
    */
   async _getAdmin() {
     const kafka = this._getRequiredClient();
 
     if (!this.admin) {
-      this.admin = kafka.admin(this.config?.admin || {});
+      const adminConfig = /** @type {import('@confluentinc/kafka-javascript').KafkaJS.AdminConstructorConfig} */ (
+        mergeKafkaClientConfig(this.config?.admin)
+      );
+      if (this.usesDefaultKafkaJsLogger && adminConfig.kafkaJS?.logger === undefined) {
+        adminConfig.kafkaJS = {
+          ...(adminConfig.kafkaJS || {}),
+          logger: this._createKafkaJsLogger()
+        };
+      }
+      this.admin = kafka.admin(adminConfig);
     }
     if (!this.adminConnected) {
-      await this.admin.connect();
-      this.adminConnected = true;
+      try {
+        await this.admin.connect();
+        this.adminConnected = true;
+      } catch (error) {
+        this.admin = null;
+        this.adminConnected = false;
+        throw error;
+      }
       this._log('debug', '[nf-kafka] admin connected');
     }
 

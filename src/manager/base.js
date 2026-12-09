@@ -32,21 +32,23 @@ class KafkaManagerBase {
     this.logger = logger;
     /** @type {KafkaLogger} */
     this.kafkaJsLogger = typeof logger?.scope === 'function'
-      ? logger.scope('kafkajs')
+      ? logger.scope('confluent-kafka')
       : logger;
     /** @type {KafkaHookApi|undefined} */
     this.api = api;
 
     /** Инициализированы ли client, hooks, topics и lifecycle listeners. */
     this.initialized = false;
-    /** @type {import('kafkajs').Kafka|null} Низкоуровневый KafkaJS client либо `null` в пассивном режиме. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Kafka|null} Низкоуровневый Confluent KafkaJS-compatible client либо `null` в пассивном режиме. */
     this.kafka = null;
-    /** @type {import('kafkajs').Admin|null} Лениво создаваемый KafkaJS Admin client. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Admin|null} Лениво создаваемый Confluent Admin client. */
     this.admin = null;
     /** Подключён ли текущий Admin client. */
     this.adminConnected = false;
-    /** @type {import('kafkajs').KafkaConfig|null} Нормализованная конфигурация KafkaJS client. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.CommonConstructorConfig|null} Нормализованная конфигурация Confluent client. */
     this.clientConfig = null;
+    /** Использует ли common config автоматически созданный NFJS logger adapter. */
+    this.usesDefaultKafkaJsLogger = false;
 
     /** @type {Map<string, import('../producer.js').KafkaProducer>} Именованные producer-каналы. */
     this.producers = new Map();
@@ -90,7 +92,7 @@ class KafkaManagerBase {
   /**
    * Возвращает настроенный KafkaJS client.
    *
-   * @returns {import('kafkajs').Kafka} Активный client.
+   * @returns {import('@confluentinc/kafka-javascript').KafkaJS.Kafka} Активный client.
    * @throws {Error} Если brokers не заданы и менеджер работает в пассивном режиме.
    */
   getClient() {
@@ -101,7 +103,7 @@ class KafkaManagerBase {
    * Проверяет наличие KafkaJS client, сохраняя исходный void-контракт метода.
    *
    * @returns {void} Успешная проверка не создаёт отдельного результата.
-   * @throws {Error} Если `@nfjs/kafka.client.brokers` не настроен.
+   * @throws {Error} Если bootstrap brokers не настроены.
    */
   _assertClient() {
     this._getRequiredClient();
@@ -110,12 +112,12 @@ class KafkaManagerBase {
   /**
    * Возвращает client после проверки и даёт language service точный non-null тип.
    *
-   * @returns {import('kafkajs').Kafka} Настроенный KafkaJS client.
+   * @returns {import('@confluentinc/kafka-javascript').KafkaJS.Kafka} Настроенный Confluent client.
    * @throws {Error} Если менеджер находится в пассивном режиме.
    */
   _getRequiredClient() {
     if (!this.kafka) {
-      throw new Error('Kafka client is not configured. Provide @nfjs/kafka.client.brokers');
+      throw new Error('Kafka client is not configured. Provide @nfjs/kafka.client.kafkaJS.brokers or @nfjs/kafka.client["bootstrap.servers"]');
     }
     return this.kafka;
   }

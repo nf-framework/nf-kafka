@@ -1,5 +1,7 @@
-import { Kafka } from 'kafkajs';
+import { KafkaJS } from '@confluentinc/kafka-javascript';
 import { KafkaConsumerRegistryManager } from './consumer-registry.js';
+
+const { Kafka } = KafkaJS;
 
 /**
  * Финальный внутренний слой инициализации, NFJS consumer hooks и shutdown lifecycle.
@@ -8,7 +10,7 @@ class KafkaLifecycleManager extends KafkaConsumerRegistryManager {
   /**
    * Инициализирует менеджер один раз.
    *
-   * Порядок является частью lifecycle-контракта: создаётся KafkaJS client или
+   * Порядок является частью lifecycle-контракта: создаётся Confluent client или
    * пассивный режим, загружаются interceptors, проверяются configured topics,
    * загружаются consumer hooks, затем устанавливаются process listeners.
    * Повторный вызов после успешного завершения ничего не делает.
@@ -21,11 +23,12 @@ class KafkaLifecycleManager extends KafkaConsumerRegistryManager {
     }
 
     this.clientConfig = this._buildClientConfig();
-    if (this.clientConfig.brokers.length > 0) {
+    if (this._hasConfiguredClient()) {
       this.kafka = new Kafka(this.clientConfig);
+      const kafkaJS = this.clientConfig.kafkaJS;
       this._log('info', '[nf-kafka] manager initialized', {
-        clientId: this.clientConfig.clientId,
-        brokers: this.clientConfig.brokers
+        clientId: kafkaJS?.clientId || this.clientConfig['client.id'] || 'rdkafka',
+        brokers: kafkaJS?.brokers || this.clientConfig['bootstrap.servers']
       });
     } else {
       this._log('warn', '[nf-kafka] manager initialized in passive mode (brokers are not configured)');
@@ -43,11 +46,11 @@ class KafkaLifecycleManager extends KafkaConsumerRegistryManager {
   }
 
   /**
-   * Закрывает все созданные KafkaJS ресурсы.
+   * Закрывает все созданные Confluent Kafka-ресурсы.
    *
    * Сначала отключаются consumer, затем producer, затем Admin client. Реестры и
-   * флаг `initialized` сохраняются, поэтому существующие обёртки могут подключиться
-   * повторно при последующем использовании.
+   * флаг `initialized` сохраняются. Обёртки пересоздают одноразовые низкоуровневые
+   * Confluent clients при следующем подключении.
    *
    * @returns {Promise<void>} Завершается после остановки и отключения всех созданных ресурсов.
    */

@@ -1,12 +1,15 @@
 /**
- * KafkaJS client config в формате NFJS-модуля.
+ * Конфигурация Confluent client в формате NFJS-модуля.
  *
- * В отличие от чистого KafkaJS поле `brokers` опционально: без брокеров менеджер
- * запускается в пассивном режиме. Помимо массива допускается строка с адресами,
- * разделёнными запятыми; функция-discovery KafkaJS текущим runtime не поддерживается.
+ * KafkaJS-совместимые поля помещаются в `kafkaJS`, нативные поля `librdkafka`
+ * остаются на верхнем уровне. `kafkaJS.brokers` опционально только для пассивного
+ * режима и должно быть массивом непустых строк. Альтернатива — нативная строка
+ * `bootstrap.servers` на верхнем уровне.
  *
- * @typedef {Omit<import('kafkajs').KafkaConfig, 'brokers'> & {
- *   brokers?: import('./common.js').KafkaStringListInput
+ * @typedef {Omit<import('@confluentinc/kafka-javascript').KafkaJS.CommonConstructorConfig, 'kafkaJS'> & {
+ *   kafkaJS?: Omit<import('@confluentinc/kafka-javascript').KafkaJS.KafkaConfig, 'brokers'> & {
+ *     brokers?: string[]
+ *   }
  * }} KafkaClientConfigInput
  */
 
@@ -28,11 +31,9 @@
  * `@nfjs/core.modules.disabled`, поэтому отдельного lifecycle-флага здесь нет.
  *
  * @typedef {object} KafkaModuleConfig
- * @property {KafkaClientConfigInput} [client] Основная конфигурация клиента KafkaJS.
- * @property {import('./common.js').KafkaStringListInput} [brokers] Корневой совместимый алиас `client.brokers`.
- * @property {string} [clientId] Корневой совместимый алиас `client.clientId`.
- * @property {import('kafkajs').AdminConfig} [admin] Настройки KafkaJS Admin client.
- * @property {Record<string, import('kafkajs').ProducerConfig>} [producers] Настройки `default` и именованных producer.
+ * @property {KafkaClientConfigInput} [client] Общие KafkaJS-compatible и нативные настройки Confluent client.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.AdminConstructorConfig} [admin] Настройки Confluent Admin client.
+ * @property {Record<string, import('@confluentinc/kafka-javascript').KafkaJS.ProducerConstructorConfig>} [producers] Настройки `default` и именованных producer.
  * @property {Record<string, KafkaConsumerPreset>} [consumers] Настройки `default` и именованных consumer.
  * @property {import('./topic.js').KafkaTopicInput[]} [topics] Топики для предварительной проверки/создания.
  * @property {import('./topic.js').KafkaTopicDefaults} [topicDefaults] Значения создания топиков по умолчанию.

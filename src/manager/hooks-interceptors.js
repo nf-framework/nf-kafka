@@ -147,38 +147,65 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   }
 
   /**
-   * Создаёт KafkaJS `logCreator`, перенаправляющий записи в NFJS logger.
+   * Создаёт Confluent KafkaJS-compatible logger, перенаправляющий записи в NFJS.
    *
-   * Служебные поля `message`, `logger` и `timestamp` удаляются из metadata, чтобы
-   * не дублировать текст и внутренние объекты KafkaJS.
+   * Адаптер поддерживает `namespace` и `setLogLevel`, потому что Confluent client
+   * использует logger-объект вместо KafkaJS `logCreator`. Числовые уровни следуют
+   * `KafkaJS.logLevel`: `0` отключает вывод, `4` разрешает debug.
    *
-   * @returns {import('kafkajs').logCreator} Фабрика KafkaJS logger callback.
+   * @returns {import('@confluentinc/kafka-javascript').KafkaJS.Logger} Logger для `client.kafkaJS.logger`.
    */
-  _createKafkaJsLogCreator() {
-    /** @type {Record<string, import('../models/common.js').KafkaLogLevel>} */
-    const levelMap = {
-      ERROR: 'error',
-      WARN: 'warn',
-      INFO: 'info',
-      DEBUG: 'debug'
-    };
-
-    return () => ({ namespace, label, log }) => {
-      const normalizedLevel = levelMap[String(label || '').toUpperCase()] || 'info';
-      const message = typeof log?.message === 'string' && log.message.length > 0
-        ? `[kafkajs] ${log.message}`
-        : '[kafkajs] log';
-      /** @type {Record<string, unknown>} */
-      const meta = {
-        namespace: namespace || null,
-        ...(log && typeof log === 'object' ? log : {})
+  _createKafkaJsLogger() {
+    /**
+     * Создаёт один namespace-aware адаптер.
+     *
+     * @param {import('../models/common.js').KafkaLogger} logger NFJS logger текущей области.
+     * @param {string|null} namespace Диагностическое пространство имён.
+     * @param {number} initialLevel Начальный уровень Confluent.
+     * @returns {import('@confluentinc/kafka-javascript').KafkaJS.Logger} Адаптер области.
+     */
+    const createAdapter = (logger, namespace, initialLevel) => {
+      let currentLevel = initialLevel;
+      /**
+       * Записывает сообщение, если текущий Confluent log level разрешает его.
+       *
+       * @param {number} severity Числовой уровень Confluent.
+       * @param {import('../models/common.js').KafkaLogLevel} level Уровень NFJS.
+       * @param {string} message Текст сообщения.
+       * @param {object} [extra] Метаданные Confluent.
+       * @returns {void} Запись передаётся внешнему logger-у.
+       */
+      const write = (severity, level, message, extra) => {
+        if (currentLevel < severity) {
+          return;
+        }
+        logger.log(level, `[confluent-kafka] ${message}`, {
+          ...(namespace ? { namespace } : {}),
+          ...(extra || {})
+        });
       };
-      delete meta.message;
-      delete meta.logger;
-      delete meta.timestamp;
 
-      this.kafkaJsLogger.log(normalizedLevel, message, meta);
+      return {
+        info: (message, extra) => write(3, 'info', message, extra),
+        error: (message, extra) => write(1, 'error', message, extra),
+        warn: (message, extra) => write(2, 'warn', message, extra),
+        debug: (message, extra) => write(4, 'debug', message, extra),
+        namespace: (childNamespace, logLevel = currentLevel) => {
+          const preparedNamespace = namespace
+            ? `${namespace}:${childNamespace}`
+            : childNamespace;
+          const childLogger = typeof logger.scope === 'function'
+            ? logger.scope(childNamespace)
+            : logger;
+          return createAdapter(childLogger, preparedNamespace, logLevel);
+        },
+        setLogLevel: (logLevel) => {
+          currentLevel = logLevel;
+        }
+      };
     };
+
+    return createAdapter(this.kafkaJsLogger, null, 3);
   }
 }
 

@@ -11,13 +11,15 @@ class KafkaProducer {
    *
    * @param {import('./models/producer.js').KafkaProducerConstructorOptions} options Внутренние зависимости канала.
    */
-  constructor({ manager, name, producer, autoConnect = true }) {
+  constructor({ manager, name, producer, createProducer, autoConnect = true }) {
     /** Владеющий менеджер и общий pipeline. */
     this.manager = manager;
     /** Стабильное имя канала в реестре менеджера. */
     this.name = name;
-    /** Низкоуровневый KafkaJS producer. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Producer|null} Низкоуровневый Confluent producer. */
     this.producer = producer;
+    /** Фабрика нового одноразового низкоуровневого producer. */
+    this.createProducer = createProducer;
     /** Настройка автоматического подключения перед raw-отправкой. */
     this.autoConnect = autoConnect;
     /** Подключался ли KafkaJS producer через эту обёртку. */
@@ -25,7 +27,10 @@ class KafkaProducer {
   }
 
   /**
-   * Подключает KafkaJS producer один раз.
+   * Подключает текущий Confluent producer один раз.
+   *
+   * После `disconnect` создаётся новый низкоуровневый экземпляр: Confluent client
+   * разрешает вызывать `connect()` только один раз для каждого producer object.
    *
    * @returns {Promise<void>} Завершается после успешного подключения KafkaJS producer-а.
    */
@@ -33,8 +38,17 @@ class KafkaProducer {
     if (this.connected) {
       return;
     }
-    await this.producer.connect();
-    this.connected = true;
+    if (!this.producer) {
+      this.producer = this.createProducer();
+    }
+    try {
+      await this.producer.connect();
+      this.connected = true;
+    } catch (error) {
+      this.producer = null;
+      this.connected = false;
+      throw error;
+    }
     this.manager._log('debug', '[nf-kafka] producer connected', {
       producer: this.name
     });
@@ -49,8 +63,17 @@ class KafkaProducer {
     if (!this.connected) {
       return;
     }
-    await this.producer.disconnect();
-    this.connected = false;
+    const producer = this.producer;
+    if (!producer) {
+      this.connected = false;
+      return;
+    }
+    try {
+      await producer.disconnect();
+    } finally {
+      this.producer = null;
+      this.connected = false;
+    }
     this.manager._log('debug', '[nf-kafka] producer disconnected', {
       producer: this.name
     });
@@ -101,7 +124,7 @@ class KafkaProducer {
     if (this.autoConnect || !this.connected) {
       await this.connect();
     }
-    return this.producer.send(request);
+    return /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Producer} */ (this.producer).send(request);
   }
 }
 

@@ -17,6 +17,7 @@ class KafkaConsumer {
     manager,
     name,
     consumer,
+    createConsumer,
     groupId,
     topics = [],
     handler,
@@ -28,8 +29,10 @@ class KafkaConsumer {
     this.manager = manager;
     /** Локальное имя канала. */
     this.name = name;
-    /** Низкоуровневый KafkaJS consumer. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer|null} Низкоуровневый Confluent consumer. */
     this.consumer = consumer;
+    /** Фабрика нового одноразового низкоуровневого consumer. */
+    this.createConsumer = createConsumer;
     /** Идентификатор consumer group Kafka. */
     this.groupId = groupId;
     /** @type {string[]} Нормализованные топики последней подписки. */
@@ -55,7 +58,10 @@ class KafkaConsumer {
   }
 
   /**
-   * Подключает KafkaJS consumer один раз.
+   * Подключает текущий Confluent consumer один раз.
+   *
+   * После disconnect создаётся новый экземпляр, потому что один низкоуровневый
+   * Confluent consumer разрешает вызвать `connect()` только один раз.
    *
    * @returns {Promise<void>} Завершается после успешного подключения KafkaJS consumer-а.
    */
@@ -63,8 +69,17 @@ class KafkaConsumer {
     if (this.connected) {
       return;
     }
-    await this.consumer.connect();
-    this.connected = true;
+    if (!this.consumer) {
+      this.consumer = this.createConsumer();
+    }
+    try {
+      await this.consumer.connect();
+      this.connected = true;
+    } catch (error) {
+      this.consumer = null;
+      this.connected = false;
+      throw error;
+    }
     this.manager._log('debug', '[nf-kafka] consumer connected', {
       consumer: this.name,
       groupId: this.groupId
@@ -72,10 +87,11 @@ class KafkaConsumer {
   }
 
   /**
-   * Подписывает consumer на каждый нормализованный топик последовательно.
+   * Подписывает consumer на нормализованный список топиков одним вызовом.
    *
    * Метод сначала подключает consumer. Успешный набор заменяет `this.topics`;
-   * KafkaJS subscribe вызывается отдельно для каждого имени.
+   * `fromBeginning` здесь не принимается: в Confluent он относится к конфигурации
+   * `consumer.kafkaJS` и действует на весь consumer.
    *
    * @param {import('./models/common.js').KafkaStringListInput} [topics=this.topics] Топик или массив топиков.
    * @param {import('./models/consumer.js').KafkaConsumerSubscribeOptions} [options=this.subscribeOptions] Опции каждой подписки.
@@ -88,13 +104,14 @@ class KafkaConsumer {
       throw new Error(`Kafka consumer "${this.name}" has no topics to subscribe`);
     }
 
-    await this.connect();
-    for (const topic of preparedTopics) {
-      await this.consumer.subscribe({
-        topic,
-        ...(options || {})
-      });
+    if (Object.prototype.hasOwnProperty.call(options || {}, 'fromBeginning')) {
+      throw new Error('Kafka subscribe option "fromBeginning" must be configured at consumer.kafkaJS.fromBeginning for @confluentinc/kafka-javascript');
     }
+    await this.connect();
+    await /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} */ (this.consumer).subscribe({
+      topics: preparedTopics,
+      ...(options || {})
+    });
     this.topics = preparedTopics;
     this.subscribed = true;
     this.manager._log('debug', '[nf-kafka] consumer subscribed', {
@@ -138,6 +155,14 @@ class KafkaConsumer {
     if (!this.handler && !this.runOptions.eachMessage && !this.runOptions.eachBatch) {
       throw new Error(`Kafka consumer "${this.name}" requires handler or run.eachMessage/eachBatch`);
     }
+    for (const option of ['autoCommit', 'autoCommitInterval', 'autoCommitThreshold']) {
+      if (Object.prototype.hasOwnProperty.call(this.runOptions, option)) {
+        const target = option === 'autoCommitThreshold'
+          ? 'is not supported by @confluentinc/kafka-javascript'
+          : `must be configured at consumer.kafkaJS.${option}`;
+        throw new Error(`Kafka run option "${option}" ${target}`);
+      }
+    }
 
     await this.connect();
     if (!this.subscribed) {
@@ -160,7 +185,7 @@ class KafkaConsumer {
       };
     }
 
-    await this.consumer.run(runOptions);
+    await /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} */ (this.consumer).run(runOptions);
     this.running = true;
     this.manager._log('info', '[nf-kafka] consumer started', {
       consumer: this.name,
@@ -197,7 +222,8 @@ class KafkaConsumer {
       return;
     }
 
-    this.consumer.pause(preparedTopics.map((topic) => ({ topic })));
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} */ (this.consumer)
+      .pause(preparedTopics.map((topic) => ({ topic })));
     this.paused = true;
     this.pausedTopics = preparedTopics;
 
@@ -227,7 +253,8 @@ class KafkaConsumer {
       return;
     }
 
-    this.consumer.resume(preparedTopics.map((topic) => ({ topic })));
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} */ (this.consumer)
+      .resume(preparedTopics.map((topic) => ({ topic })));
     this.paused = false;
     this.pausedTopics = [];
 
@@ -251,7 +278,10 @@ class KafkaConsumer {
   }
 
   /**
-   * Останавливает processing loop, сохраняя подключение и подписку.
+   * Останавливает processing loop полным отключением consumer.
+   *
+   * Confluent KafkaJS-compatible API не реализует `consumer.stop()`. Следующий
+   * `start()` создаст новый низкоуровневый consumer, подключится и подпишется снова.
    *
    * @returns {Promise<void>} Завершается после остановки processing loop.
    */
@@ -259,10 +289,7 @@ class KafkaConsumer {
     if (!this.running) {
       return;
     }
-    await this.consumer.stop();
-    this.running = false;
-    this.paused = false;
-    this.pausedTopics = [];
+    await this.disconnect();
     this.manager._log('info', '[nf-kafka] consumer stopped', {
       consumer: this.name,
       groupId: this.groupId
@@ -270,25 +297,28 @@ class KafkaConsumer {
   }
 
   /**
-   * Останавливает loop при необходимости и отключает KafkaJS consumer.
+   * Отключает Confluent consumer и завершает его processing loop.
    *
    * После отключения сбрасываются флаги подключения, подписки и паузы; имя,
-   * group id, topics, handler и run options сохраняются для повторного запуска.
+   * group id, topics, handler, factory и run options сохраняются для повторного запуска.
    *
    * @returns {Promise<void>} Завершается после остановки и отключения KafkaJS consumer-а.
    */
   async disconnect() {
-    if (this.running) {
-      await this.stop();
-    }
     if (!this.connected) {
       return;
     }
-    await this.consumer.disconnect();
-    this.connected = false;
-    this.subscribed = false;
-    this.paused = false;
-    this.pausedTopics = [];
+    const consumer = this.consumer;
+    try {
+      await /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Consumer} */ (consumer).disconnect();
+    } finally {
+      this.consumer = null;
+      this.connected = false;
+      this.subscribed = false;
+      this.running = false;
+      this.paused = false;
+      this.pausedTopics = [];
+    }
     this.manager._log('debug', '[nf-kafka] consumer disconnected', {
       consumer: this.name,
       groupId: this.groupId

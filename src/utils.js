@@ -25,28 +25,75 @@ function isObjectWithKeys(value) {
 }
 
 /**
- * Нормализует список Kafka brokers.
+ * Объединяет несколько конфигураций Confluent Kafka client.
  *
- * Массивные элементы приводятся к строкам, строка разбивается по запятым. Во всех
- * случаях удаляются окружающие пробелы и пустые элементы. Остальные типы дают
- * пустой массив, переводящий менеджер в пассивный режим.
+ * Нативные поля `librdkafka` объединяются на верхнем уровне, а KafkaJS-совместимый
+ * блок `kafkaJS` — отдельно. Это сохраняет значения `kafkaJS` из default preset,
+ * когда именованный preset или аргумент метода меняет только часть настроек.
  *
- * @param {unknown} value Строка, массив или произвольное значение конфигурации.
- * @returns {string[]} Нормализованные адреса brokers.
+ * @param {...unknown} sources Конфигурационные слои от общих к частным.
+ * @returns {Record<string, unknown>} Новый объединённый объект.
+ * @throws {TypeError} Если слой или его `kafkaJS` не является объектом.
  */
-function normalizeBrokers(value) {
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => String(item || '').trim())
-      .filter(Boolean);
+function mergeKafkaClientConfig(...sources) {
+  /** @type {Record<string, unknown>} */
+  const result = {};
+  /** @type {Record<string, unknown>|undefined} */
+  let kafkaJS;
+
+  for (const source of sources) {
+    if (source === undefined || source === null) {
+      continue;
+    }
+    if (!isObject(source)) {
+      throw new TypeError('Kafka client configuration layer must be an object');
+    }
+
+    const { kafkaJS: sourceKafkaJS, ...nativeConfig } = source;
+    Object.assign(result, nativeConfig);
+    if (sourceKafkaJS !== undefined) {
+      if (!isObject(sourceKafkaJS)) {
+        throw new TypeError('Kafka client configuration "kafkaJS" must be an object');
+      }
+      kafkaJS = {
+        ...(kafkaJS || {}),
+        ...sourceKafkaJS
+      };
+    }
   }
-  if (typeof value === 'string') {
-    return value
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
+
+  if (kafkaJS !== undefined) {
+    result.kafkaJS = kafkaJS;
   }
-  return [];
+  return result;
+}
+
+/**
+ * Проверяет список bootstrap brokers KafkaJS-совместимого слоя.
+ *
+ * Confluent принимает только массив непустых строк. Функции discovery, строка с
+ * запятыми и нестроковые элементы отклоняются без неявного преобразования.
+ * Отсутствующее поле допустимо для пассивного NFJS-режима или нативного
+ * `bootstrap.servers`.
+ *
+ * @param {unknown} brokers Настройка `client.kafkaJS.brokers`.
+ * @returns {string[]} Исходные адреса с удалёнными окружающими пробелами.
+ * @throws {TypeError} Если передан не массив непустых строк.
+ */
+function validateKafkaBrokers(brokers) {
+  if (brokers === undefined) {
+    return [];
+  }
+  if (!Array.isArray(brokers)) {
+    throw new TypeError('Kafka client configuration "client.kafkaJS.brokers" must be an array of strings');
+  }
+
+  return brokers.map((broker, index) => {
+    if (typeof broker !== 'string' || broker.trim().length === 0) {
+      throw new TypeError(`Kafka broker at client.kafkaJS.brokers[${index}] must be a non-empty string`);
+    }
+    return broker.trim();
+  });
 }
 
 /**
@@ -141,7 +188,8 @@ function serializeMessageValue(value, useJson) {
 export {
   isObject,
   isObjectWithKeys,
-  normalizeBrokers,
+  mergeKafkaClientConfig,
+  validateKafkaBrokers,
   normalizeStringArray,
   normalizeHeaders,
   serializeMessageValue

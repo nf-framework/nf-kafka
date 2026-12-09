@@ -1,6 +1,6 @@
 import { KafkaTopicAdminManager } from './topic-admin.js';
 import { KafkaProducer } from '../producer.js';
-import { serializeMessageValue } from '../utils.js';
+import { mergeKafkaClientConfig, serializeMessageValue } from '../utils.js';
 
 /**
  * @typedef {import('../models/producer.js').KafkaCreateProducerOptions} KafkaCreateProducerOptions
@@ -37,18 +37,28 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
       return existing;
     }
 
-    const producerOptions = {
-      ...(this.config?.producers?.default || {}),
-      ...(this.config?.producers?.[name] || {}),
-      ...(options?.producer || {})
-    };
+    const producerOptions = /** @type {import('@confluentinc/kafka-javascript').KafkaJS.ProducerConstructorConfig} */ (
+      mergeKafkaClientConfig(
+        this.config?.producers?.default,
+        this.config?.producers?.[name],
+        options?.producer
+      )
+    );
+    if (this.usesDefaultKafkaJsLogger && producerOptions.kafkaJS?.logger === undefined) {
+      producerOptions.kafkaJS = {
+        ...(producerOptions.kafkaJS || {}),
+        logger: this._createKafkaJsLogger()
+      };
+    }
     const autoConnect = options.autoConnect !== false;
 
-    const producer = kafka.producer(producerOptions);
+    const createProducer = () => kafka.producer(producerOptions);
+    const producer = createProducer();
     const channel = new KafkaProducer({
       manager: /** @type {import('../manager.js').KafkaManager} */ (/** @type {unknown} */ (this)),
       name,
       producer,
+      createProducer,
       autoConnect
     });
     this.producers.set(name, channel);
@@ -84,7 +94,7 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
    *
    * @param {KafkaSendParams} params Параметры топика, сообщения и producer.
    * @returns {Promise<KafkaProducerResponse>} Метаданные записанных партиций.
-   * @throws {unknown} Повторно выбрасывает ошибку проверки топика, interceptor-а или отправки KafkaJS.
+   * @throws {unknown} Повторно выбрасывает ошибку проверки топика, interceptor-а или отправки Confluent client.
    */
   async send(params = /** @type {KafkaSendParams} */ ({})) {
     const producerName = params.producer || params.producerName || 'default';
@@ -154,6 +164,11 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
     if (!topic || String(topic).trim().length === 0) {
       throw new Error('Kafka send requires "topic"');
     }
+    for (const option of ['acks', 'compression', 'timeout']) {
+      if (Object.prototype.hasOwnProperty.call(params, option)) {
+        throw new Error(`Kafka send option "${option}" must be configured at producers.<name>.kafkaJS.${option} for @confluentinc/kafka-javascript`);
+      }
+    }
 
     /** @type {KafkaProducerRequest} */
     const request = {
@@ -166,7 +181,7 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
     } else {
       const sourceValue = params.value !== undefined ? params.value : params.payload;
       const value = serializeMessageValue(sourceValue, params.json !== false);
-      /** @type {Partial<import('kafkajs').Message>} */
+      /** @type {Partial<import('@confluentinc/kafka-javascript').KafkaJS.Message>} */
       const message = {};
       if (params.key !== undefined) {
         message.key = serializeMessageValue(params.key, false);
@@ -183,17 +198,7 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
       if (params.timestamp !== undefined) {
         message.timestamp = params.timestamp;
       }
-      request.messages = [/** @type {import('kafkajs').Message} */ (message)];
-    }
-
-    if (params.acks !== undefined) {
-      request.acks = params.acks;
-    }
-    if (params.timeout !== undefined) {
-      request.timeout = params.timeout;
-    }
-    if (params.compression !== undefined) {
-      request.compression = params.compression;
+      request.messages = [/** @type {import('@confluentinc/kafka-javascript').KafkaJS.Message} */ (message)];
     }
 
     return request;
