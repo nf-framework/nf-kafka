@@ -87,19 +87,17 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
   /**
    * Нормализует и отправляет одно или несколько сообщений.
    *
-   * Перед producer pipeline проверяется исходный топик через `ensureTopics`.
    * Интерцепторы выполняются в порядке регистрации. Ошибка отправки записывается
    * в context, передаётся `onError`-интерцепторам с подавлением их собственных
    * ошибок и затем повторно выбрасывается без обёртки.
    *
    * @param {KafkaSendParams} params Параметры топика, сообщения и producer.
    * @returns {Promise<KafkaProducerResponse>} Метаданные записанных партиций.
-   * @throws {unknown} Повторно выбрасывает ошибку проверки топика, interceptor-а или отправки Confluent client.
+   * @throws {unknown} Повторно выбрасывает ошибку interceptor-а или отправки Confluent client.
    */
   async send(params = /** @type {KafkaSendParams} */ ({})) {
     const producerName = params.producer || params.producerName || 'default';
     const request = this._normalizeProducerRequest(params);
-    await this.ensureTopics([request.topic]);
     const producer = await this.getProducer(producerName);
 
     /** @type {KafkaProducerContext} */

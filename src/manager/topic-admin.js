@@ -21,7 +21,6 @@ const COMMON_KAFKA_JS_KEYS = [
 
 /**
  * @typedef {import('../models/topic.js').KafkaTopicsInput} KafkaTopicsInput
- * @typedef {import('../models/topic.js').KafkaTopicInput} KafkaTopicInput
  * @typedef {import('../models/topic.js').KafkaTopicDefinitionInput} KafkaTopicDefinitionInput
  * @typedef {import('../models/topic.js').KafkaNormalizedTopicDefinition} KafkaNormalizedTopicDefinition
  * @typedef {import('../models/topic.js').KafkaEnsureTopicsOptions} KafkaEnsureTopicsOptions
@@ -57,8 +56,7 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   /**
    * Проверяет существование топиков и создаёт отсутствующие.
    *
-   * Метод работает только при `config.autoCreateTopics === true`. Он использует
-   * локальный кэш проверенных имён, если `force` не включён, и один общий Admin
+   * Метод использует локальный кэш проверенных имён, если `force` не включён, и один общий Admin
    * client менеджера. Уже существующие и созданные топики возвращаются отдельно.
    *
    * @param {KafkaTopicsInput} topicsInput Одно описание топика либо массив описаний.
@@ -67,14 +65,6 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
    * @throws {Error} Если Kafka client не настроен или KafkaJS Admin API завершился ошибкой.
    */
   async ensureTopics(topicsInput, options = {}) {
-    if (this.config.autoCreateTopics !== true) {
-      return {
-        created: [],
-        existing: [],
-        skipped: true
-      };
-    }
-
     this._assertClient();
 
     const normalizedTopics = this._normalizeTopicDefinitions(topicsInput);
@@ -264,65 +254,6 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
     }
 
     return Array.from(unique.values());
-  }
-
-  /**
-   * Собирает топики верхнего уровня и именованных consumer из конфигурации.
-   *
-   * Как и исходный runtime-контракт, consumer topics учитываются здесь только в
-   * массивной форме. Локальные `topicDefaults` consumer перекрывают общие значения.
-   *
-   * @returns {KafkaTopicInput[]} Описания для предварительного `ensureTopics`.
-   */
-  _collectConfiguredTopics() {
-    /** @type {KafkaTopicInput[]} */
-    const topics = [];
-
-    if (Array.isArray(this.config?.topics)) {
-      topics.push(...this.config.topics);
-    }
-
-    const consumers = this.config?.consumers || {};
-    for (const [, consumerConfig] of Object.entries(consumers)) {
-      if (!consumerConfig || !Array.isArray(consumerConfig.topics)) {
-        continue;
-      }
-      topics.push(...consumerConfig.topics.map((topic) => ({
-        topic,
-        ...(consumerConfig.topicDefaults || {})
-      })));
-    }
-
-    return topics;
-  }
-
-  /**
-   * Выполняет предварительную проверку топиков из конфигурации.
-   *
-   * Ошибка логируется. Она прерывает `init` только при
-   * `autoCreateTopicsFailFast === true`.
-   *
-   * @returns {Promise<void>} Завершается после проверки и возможного создания настроенных топиков.
-   * @throws {unknown} Повторно выбрасывает ошибку проверки топиков при включённом `autoCreateTopicsFailFast`.
-   */
-  async _ensureConfiguredTopics() {
-    if (this.config.autoCreateTopics !== true) {
-      return;
-    }
-
-    const configuredTopics = this._collectConfiguredTopics();
-    if (configuredTopics.length === 0) {
-      return;
-    }
-
-    try {
-      await this.ensureTopics(configuredTopics, { force: true });
-    } catch (error) {
-      this._log('error', '[nf-kafka] configured topics ensure failed', { error });
-      if (this.config.autoCreateTopicsFailFast === true) {
-        throw error;
-      }
-    }
   }
 
   /**

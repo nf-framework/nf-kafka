@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KafkaManager } from '../index.js';
+import { getKafka, initKafka, KafkaJS, KafkaManager } from '../index.js';
+import { init as initNfModule } from '../nf-module.js';
 
 function createLogger() {
   return {
@@ -14,9 +15,44 @@ function createLogger() {
   };
 }
 
+test('NFJS не запускает Kafka, а Admin используется только по явной команде', async t => {
+  const signals = ['SIGINT', 'SIGTERM'];
+  const listeners = signals.map(signal => process.listenerCount(signal));
+  const hooks = [];
+  const adminCalls = [];
+  t.mock.method(KafkaJS.Kafka.prototype, 'admin', () => ({
+    async connect() { adminCalls.push('connect'); },
+    async listTopics() { return []; },
+    async createTopics({ topics }) { adminCalls.push(topics.map(({ topic }) => topic)); },
+    async disconnect() { adminCalls.push('disconnect'); }
+  }));
+
+  initNfModule();
+  assert.throws(getKafka, /not initialized/);
+
+  const config = { client: { kafkaJS: { brokers: ['127.0.0.1:1'] } } };
+  const logger = createLogger();
+  await assert.rejects(initKafka({ config, logger, api: {
+    async processHooks() { throw new Error('registration failed'); }
+  } }), /registration failed/);
+  assert.throws(getKafka, /not initialized/);
+
+  const options = { config, logger, api: { async processHooks(name) { hooks.push(name); } } };
+  const starting = initKafka(options);
+  assert.equal(initKafka(options), starting);
+  await starting;
+  assert.deepEqual(hooks, ['kafkaInterceptors', 'kafkaProducerInterceptors', 'kafkaConsumerInterceptors']);
+  assert.deepEqual(adminCalls, []);
+  assert.deepEqual(signals.map(signal => process.listenerCount(signal)), listeners);
+
+  const kafka = getKafka();
+  assert.deepEqual(await kafka.ensureTopics('orders.created'), { created: ['orders.created'], existing: [] });
+  await kafka.close();
+  assert.deepEqual(adminCalls, ['connect', ['orders.created'], 'disconnect']);
+});
+
 test('публичный KafkaManager сохраняет полный method surface после разделения на внутренние слои', async () => {
   const manager = new KafkaManager({
-    config: { autoShutdown: false },
     logger: createLogger()
   });
   const publicMethods = [
@@ -29,7 +65,6 @@ test('публичный KafkaManager сохраняет полный method sur
     'registerConsumerHandlers',
     'registerConsumers',
     'registerModuleConsumers',
-    'createConsumerRegistry',
     'createProducer',
     'getProducer',
     'send',
@@ -57,7 +92,7 @@ test('публичный KafkaManager сохраняет полный method sur
   assert.equal(manager.kafka, null);
   assert.throws(
     () => manager.getClient(),
-    { message: 'Kafka client is not configured. Provide @nfjs/kafka.client.brokers' }
+    /Kafka client is not configured.*kafkaJS\.brokers/
   );
   await assert.rejects(
     () => manager.send(),
@@ -90,10 +125,9 @@ test('producer path нормализует JSON-сообщение и испол
   };
   const manager = new KafkaManager({
     config: {
-      autoShutdown: false,
       producers: {
-        default: { allowAutoTopicCreation: false },
-        events: { idempotent: true }
+        default: { kafkaJS: { allowAutoTopicCreation: false, acks: -1 } },
+        events: { kafkaJS: { idempotent: true } }
       }
     },
     logger: createLogger()
@@ -106,11 +140,13 @@ test('producer path нормализует JSON-сообщение и испол
     topic: 'orders.created',
     key: 42,
     value: { id: 1001 },
-    headers: { source: 'test' },
-    acks: -1
+    headers: { source: 'test' }
   });
 
-  assert.deepEqual(producerOptions, [{ allowAutoTopicCreation: false, idempotent: true }]);
+  assert.equal(producerOptions.length, 1);
+  const { logger, ...options } = producerOptions[0].kafkaJS;
+  assert.equal(typeof logger.error, 'function');
+  assert.deepEqual(options, { allowAutoTopicCreation: false, acks: -1, idempotent: true });
   assert.equal(rawProducer.connected, true);
   assert.deepEqual(sent, [{
     topic: 'orders.created',
@@ -118,8 +154,7 @@ test('producer path нормализует JSON-сообщение и испол
       key: '42',
       value: '{"id":1001}',
       headers: { source: 'test' }
-    }],
-    acks: -1
+    }]
   }]);
   assert.deepEqual(response, [{ topicName: 'orders.created', partition: 0, errorCode: 0 }]);
   await manager.close();
@@ -144,12 +179,12 @@ test('consumer path подписывает mock, разбирает JSON и пе
   };
   const fakeKafka = {
     consumer(options) {
-      assert.deepEqual(options, { groupId: 'billing' });
+      assert.equal(options.kafkaJS.groupId, 'billing');
+      assert.equal(typeof options.kafkaJS.logger.error, 'function');
       return rawConsumer;
     }
   };
   const manager = new KafkaManager({
-    config: { autoShutdown: false },
     logger: createLogger()
   });
 
@@ -166,7 +201,7 @@ test('consumer path подписывает mock, разбирает JSON и пе
     }
   });
 
-  assert.deepEqual(subscriptions, [{ topic: 'invoice.created' }]);
+  assert.deepEqual(subscriptions, [{ topics: ['invoice.created'] }]);
   assert.equal(channel.running, true);
   assert.equal(typeof runConfig.eachMessage, 'function');
 

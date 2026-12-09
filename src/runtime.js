@@ -1,24 +1,32 @@
-/** @type {import('./manager.js').KafkaManager|null} Текущий singleton после успешного NFJS init. */
+import { KafkaManager } from './manager.js';
+
+/** @type {KafkaManager|null} Текущий экземпляр после успешной инициализации. */
 let kafka = null;
+/** @type {Promise<void>|undefined} */
+let initialization;
 
 /**
- * Устанавливает внутренний singleton KafkaManager.
- *
- * Функция предназначена для `nf-module.js`. Falsy-значение очищает singleton,
- * сохраняя прежний runtime-контракт и возможность изолировать тестовый lifecycle.
- *
- * @param {import('./manager.js').KafkaManager|null|undefined} instance Новый экземпляр.
- * @returns {void} Package-local singleton обновляется без отдельного результата.
+ * Подготавливает общий менеджер Kafka по вызову приложения.
+ * @param {import('./models/config.js').KafkaManagerOptions} options Конфигурация, логгер и hooks приложения.
  */
-function setKafkaInternal(instance) {
-  kafka = instance || null;
+function initKafka(options) {
+  if (!initialization) {
+    const instance = new KafkaManager(options);
+    initialization = instance.init().then(() => {
+      kafka = instance;
+    }).catch(error => {
+      initialization = undefined;
+      throw error;
+    });
+  }
+  return initialization;
 }
 
 /**
  * Возвращает инициализированный singleton `KafkaManager`.
  *
- * @returns {import('./manager.js').KafkaManager} Экземпляр, созданный NFJS-модулем.
- * @throws {Error} Если `@nfjs/kafka` ещё не прошёл `init`.
+ * @returns {KafkaManager} Экземпляр, созданный через `initKafka`.
+ * @throws {Error} Если приложение ещё не инициализировало Kafka.
  */
 function getKafka() {
   if (!kafka) {
@@ -28,6 +36,6 @@ function getKafka() {
 }
 
 export {
-  setKafkaInternal,
+  initKafka,
   getKafka
 };

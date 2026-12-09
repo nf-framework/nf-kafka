@@ -25,22 +25,14 @@
  */
 
 /**
- * Полная конфигурация `@nfjs/kafka` из `config.json`.
- *
- * Модель описывает уже загруженный модуль. Его загрузкой управляет
- * `@nfjs/core.modules.disabled`, поэтому отдельного lifecycle-флага здесь нет.
+ * Конфигурация, которую приложение передаёт в `initKafka`.
  *
  * @typedef {object} KafkaModuleConfig
  * @property {KafkaClientConfigInput} [client] Общие KafkaJS-compatible и нативные настройки Confluent client.
  * @property {import('@confluentinc/kafka-javascript').KafkaJS.AdminConstructorConfig} [admin] Настройки Confluent Admin client.
  * @property {Record<string, import('@confluentinc/kafka-javascript').KafkaJS.ProducerConstructorConfig>} [producers] Настройки `default` и именованных producer.
  * @property {Record<string, KafkaConsumerPreset>} [consumers] Настройки `default` и именованных consumer.
- * @property {import('./topic.js').KafkaTopicInput[]} [topics] Топики для предварительной проверки/создания.
  * @property {import('./topic.js').KafkaTopicDefaults} [topicDefaults] Значения создания топиков по умолчанию.
- * @property {boolean} [autoCreateTopics] Проверять и создавать отсутствующие топики.
- * @property {boolean} [autoCreateTopicsFailFast] Прерывать инициализацию при ошибке предварительного создания.
- * @property {boolean} [hookConsumersFailFast] Прерывать инициализацию при первой ошибке consumer из hook.
- * @property {boolean} [autoShutdown] Подписаться на `SIGINT`/`SIGTERM`; по умолчанию включено.
  */
 
 /**
@@ -50,13 +42,6 @@
  * @property {KafkaModuleConfig} [config] Конфигурация модуля.
  * @property {import('./common.js').KafkaLogger} logger NFJS-логгер.
  * @property {import('./common.js').KafkaHookApi} [api] API обработки NFJS hooks.
- */
-
-/**
- * Metadata загрузки NFJS-модуля.
- *
- * @typedef {object} KafkaNfModuleMeta
- * @property {{after: string[]}} require Порядок относительно других NFJS-модулей.
  */
 
 export {};

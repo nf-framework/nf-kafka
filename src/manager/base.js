@@ -3,7 +3,6 @@
  * @typedef {import('../models/common.js').KafkaLogLevel} KafkaLogLevel
  * @typedef {import('../models/common.js').KafkaLogger} KafkaLogger
  * @typedef {import('../models/common.js').KafkaHookApi} KafkaHookApi
- * @typedef {import('../models/consumer.js').KafkaConsumerDefinition} KafkaConsumerDefinition
  * @typedef {import('../models/consumer.js').KafkaConsumerHandler} KafkaConsumerHandler
  * @typedef {import('../models/interceptor.js').KafkaProducerInterceptorEntry} KafkaProducerInterceptorEntry
  * @typedef {import('../models/interceptor.js').KafkaConsumerInterceptorEntry} KafkaConsumerInterceptorEntry
@@ -56,10 +55,6 @@ class KafkaManagerBase {
     this.consumers = new Map();
     /** @type {Map<string, KafkaConsumerHandler>} Реестр прикладных consumer handlers. */
     this.consumerHandlers = new Map();
-    /** @type {KafkaConsumerDefinition[]} Отложенные декларации из hook `kafkaConsumers`. */
-    this.hookConsumers = [];
-    /** Требовал ли хотя бы один hook fail-fast запуска деклараций. */
-    this.hookConsumersFailFast = false;
 
     /** @type {KafkaProducerInterceptorEntry[]} Упорядоченный producer pipeline. */
     this.producerInterceptors = [];
@@ -69,9 +64,6 @@ class KafkaManagerBase {
     this.interceptorId = 1;
     /** @type {Set<string>} Имена топиков, уже проверенные текущим менеджером. */
     this.ensuredTopics = new Set();
-
-    /** Установлены ли обработчики `SIGINT` и `SIGTERM`. */
-    this.processListenersAttached = false;
   }
 
   /**

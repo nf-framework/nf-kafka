@@ -127,53 +127,6 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
   }
 
   /**
-   * Создаёт facade для hook `kafkaConsumers`.
-   *
-   * Consumer-декларации накапливаются до завершения hooks, handlers регистрируются
-   * немедленно. `failFast` хотя бы одной add-операции распространяется на весь
-   * отложенный запуск.
-   *
-   * @returns {import('../models/consumer.js').KafkaConsumerRegistry} Реестр hook-а, привязанный к текущему manager-у.
-   */
-  createConsumerRegistry() {
-    return {
-      /**
-       * Добавляет одну consumer-декларацию в отложенную очередь hook-а.
-       *
-       * @param {KafkaConsumerDefinition} definition Декларация запускаемого consumer-а.
-       * @param {KafkaRegisterConsumersOptions} [options] Политика обработки ошибок регистрации.
-       * @returns {void} Декларация добавляется во внутреннюю очередь hook-а.
-       */
-      addConsumer: (definition, options = {}) => this._addHookConsumer(definition, options),
-      /**
-       * Добавляет несколько consumer-деклараций в отложенную очередь hook-а.
-       *
-       * @param {KafkaConsumerDefinition|KafkaConsumerDefinition[]} definitions Одна декларация или массив деклараций.
-       * @param {KafkaRegisterConsumersOptions} [options] Политика обработки ошибок регистрации.
-       * @returns {void} Декларации добавляются во внутреннюю очередь hook-а.
-       */
-      addConsumers: (definitions, options = {}) => this._addHookConsumers(definitions, options),
-      /**
-       * Регистрирует один именованный обработчик сообщений в текущем менеджере.
-       *
-       * @param {string} name Стабильное имя обработчика.
-       * @param {KafkaConsumerHandler} handler Прикладная функция обработки сообщения.
-       * @param {KafkaRegisterHandlerOptions} [options] Политика замены существующей регистрации.
-       * @returns {void} Обработчик сохраняется во внутреннем реестре manager-а.
-       */
-      addHandler: (name, handler, options = {}) => this.registerConsumerHandler(name, handler, options),
-      /**
-       * Регистрирует карту или массив именованных обработчиков сообщений.
-       *
-       * @param {KafkaConsumerHandlersInput} handlers Набор обработчиков.
-       * @param {KafkaRegisterHandlerOptions} [options] Общая политика замены регистраций.
-       * @returns {void} Обработчики сохраняются во внутреннем реестре manager-а.
-       */
-      addHandlers: (handlers, options = {}) => this.registerConsumerHandlers(handlers, options)
-    };
-  }
-
-  /**
    * Запускает нормализованный список consumer-деклараций без повторного `init`.
    *
    * Disabled-декларации попадают в `skipped`. Ошибка разрешения handler или запуска
@@ -342,7 +295,6 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
       ...(options.run || {})
     };
     const topics = normalizeStringArray(options.topics || named.topics || defaults.topics);
-    await this.ensureTopics(topics);
     const parseJson = typeof options.parseJson === 'boolean'
       ? options.parseJson
       : (typeof named.parseJson === 'boolean' ? named.parseJson : (typeof defaults.parseJson === 'boolean' ? defaults.parseJson : true));
@@ -681,37 +633,6 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
       return null;
     }
     return handler;
-  }
-
-  /**
-   * Добавляет одну декларацию из hook в очередь и запоминает fail-fast.
-   *
-   * @param {KafkaConsumerDefinition} definition Декларация consumer.
-   * @param {KafkaRegisterConsumersOptions} [options] Локальная политика ошибки.
-   * @returns {void} Декларация добавляется в отложенную очередь hook-а.
-   */
-  _addHookConsumer(definition, options = {}) {
-    if (!definition) {
-      return;
-    }
-    this.hookConsumers.push(definition);
-    if (options.failFast === true) {
-      this.hookConsumersFailFast = true;
-    }
-  }
-
-  /**
-   * Добавляет одну или несколько hook-деклараций.
-   *
-   * @param {KafkaConsumerDefinition|KafkaConsumerDefinition[]} [definitions] Декларации.
-   * @param {KafkaRegisterConsumersOptions} [options] Политика ошибки.
-   * @returns {void} Декларации добавляются в отложенную очередь hook-а.
-   */
-  _addHookConsumers(definitions = [], options = {}) {
-    const list = Array.isArray(definitions) ? definitions : [definitions];
-    for (const definition of list) {
-      this._addHookConsumer(definition, options);
-    }
   }
 
   /**

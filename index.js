@@ -8,7 +8,7 @@
  * subpath `@nfjs/kafka/models`.
  */
 import { KafkaManager, KafkaProducer, KafkaConsumer } from './src/manager.js';
-import { getKafka } from './src/runtime.js';
+import { initKafka, getKafka } from './src/runtime.js';
 import { KafkaJS } from '@confluentinc/kafka-javascript';
 
 export {
@@ -16,5 +16,6 @@ export {
   KafkaManager,
   KafkaProducer,
   KafkaConsumer,
+  initKafka,
   getKafka
 };

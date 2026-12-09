@@ -225,16 +225,6 @@
  */
 
 /**
- * Registry, передаваемый расширениям через hook `kafkaConsumers`.
- *
- * @typedef {object} KafkaConsumerRegistry
- * @property {(definition: KafkaConsumerDefinition, options?: KafkaRegisterConsumersOptions) => void} addConsumer Добавляет одну отложенную декларацию.
- * @property {(definitions: KafkaConsumerDefinition|KafkaConsumerDefinition[], options?: KafkaRegisterConsumersOptions) => void} addConsumers Добавляет несколько деклараций.
- * @property {(name: string, handler: KafkaConsumerHandler, options?: KafkaRegisterHandlerOptions) => void} addHandler Регистрирует handler.
- * @property {(handlers: KafkaConsumerHandlersInput, options?: KafkaRegisterHandlerOptions) => void} addHandlers Регистрирует карту или массив handler.
- */
-
-/**
  * Опции паузы или возобновления группы.
  *
  * @typedef {object} KafkaGroupPauseResumeOptions

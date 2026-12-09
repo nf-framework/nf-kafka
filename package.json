@@ -13,8 +13,7 @@
     "email": "yamalov.azat@live.com"
   },
   "dependencies": {
-    "@confluentinc/kafka-javascript": "^1.11.1",
-    "@nfjs/core": "^1.0.0"
+    "@confluentinc/kafka-javascript": "^1.11.1"
   },
   "exports": {
     ".": "./index.js",

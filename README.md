@@ -8,13 +8,13 @@ Kafka-инфраструктурный модуль для NFJS на базе Ka
 
 ### Возможности
 
-• singleton `getKafka()` с экземпляром `KafkaManager`;
+• явная инициализация `initKafka({ config, logger, api })` и доступ к общему экземпляру через `getKafka()`;
 
 • именованные producer и consumer;
 
 • JSON-сериализация и разбор сообщений;
 
-• декларативная регистрация consumer через NFJS hooks;
+• декларативная регистрация consumer через `registerConsumers()`;
 
 • producer/consumer interceptors;
 
@@ -53,19 +53,14 @@ client config.
       "socket.keepalive.enable": true
     },
     "admin": {},
-    "autoCreateTopics": true,
-    "autoCreateTopicsFailFast": false,
     "topicDefaults": {
       "numPartitions": 1,
       "replicationFactor": 1
     },
-    "topics": [
-      { "topic": "main.test" }
-    ],
     "producers": {
       "default": {
         "kafkaJS": {
-          "allowAutoTopicCreation": true,
+          "allowAutoTopicCreation": false,
           "acks": -1,
           "compression": "none",
           "timeout": 30000
@@ -90,8 +85,7 @@ client config.
           "partitionsConsumedConcurrently": 1
         }
       }
-    },
-    "autoShutdown": true
+    }
   }
 }
 ```
@@ -113,13 +107,11 @@ Bootstrap brokers можно задать нативно:
 в пассивном режиме. Hooks и registries доступны, но попытка создать Kafka resource
 завершается явной ошибкой.
 
-`autoCreateTopics: true` включает проверку топиков из `topics`, `createConsumer(...)`
-и `send(...)`. `autoCreateTopicsFailFast: true` прерывает инициализацию при ошибке
-предварительного создания.
-
-У конфигурации модуля нет поля `enabled`. Для отключения добавьте `@nfjs/kafka` в
-`@nfjs/core.modules.disabled`. Поле `enabled` внутри consumer declaration управляет
-только этой декларацией.
+Приложение вызывает `await initKafka({ config, logger, api })` при запуске и
+`await getKafka().close()` при остановке. Загрузка пакета NFJS сама не запускает
+Kafka. Топики подготавливаются отдельным вызовом `await getKafka().ensureTopics(topics)`.
+Поле `enabled` в consumer declaration управляет этой декларацией при явной
+регистрации через `registerConsumers()`.
 
 ### Producer
 
@@ -244,7 +236,7 @@ await kafka.registerModuleConsumers({
 ### Hooks и interceptors
 
 Доступны hooks `kafkaInterceptors`, `kafkaProducerInterceptors`,
-`kafkaConsumerInterceptors` и `kafkaConsumers`.
+и `kafkaConsumerInterceptors`. Приложение регистрирует их до `initKafka()`.
 
 ```js
 import { api } from '@nfjs/core';
@@ -271,24 +263,6 @@ api.addHook('kafkaInterceptors', (_manager, registry) => {
   });
 });
 
-api.addHook('kafkaConsumers', (_manager, registry) => {
-  registry.addHandler('order-created', async (payload, context) => {
-    // обработка сообщения
-  });
-
-  registry.addConsumer({
-    name: 'order-created-consumer',
-    handler: 'order-created',
-    groupId: 'orders',
-    topics: ['order.created'],
-    consumer: {
-      kafkaJS: {
-        autoCommit: true
-      }
-    },
-    autoStart: true
-  }, { failFast: true });
-});
 ```
 
 ### Lifecycle consumer
