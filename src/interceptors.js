@@ -52,7 +52,7 @@ function createConsumerInterceptorEntry(interceptor, options, id) {
 }
 
 /**
- * Сравнивает контекст с необязательным точным фильтром.
+ * Сопоставляет значение с точным фильтром. Фильтр без значения пропускает любой контекст.
  *
  * @param {import('./models/interceptor.js').KafkaInterceptorStringFilter|null|undefined} entryValue Фильтр записи.
  * @param {string} contextValue Значение текущего context.
@@ -69,7 +69,7 @@ function matchByField(entryValue, contextValue) {
 }
 
 /**
- * Проверяет все producer-фильтры и пользовательский predicate.
+ * Проверяет имя канала, топик и пользовательское условие `match`.
  *
  * @param {import('./models/interceptor.js').KafkaProducerInterceptorEntry} entry Запись реестра.
  * @param {import('./models/producer.js').KafkaProducerContext} context Контекст отправки.
@@ -92,7 +92,7 @@ function isProducerInterceptorMatched(entry, context) {
 }
 
 /**
- * Проверяет consumer, group, topic и пользовательский predicate записи.
+ * Проверяет канал чтения, группу, топик и пользовательское условие `match`.
  *
  * @param {import('./models/interceptor.js').KafkaConsumerInterceptorEntry} entry Запись реестра.
  * @param {import('./models/consumer.js').KafkaConsumerMessageContext} context Контекст сообщения.
@@ -120,10 +120,9 @@ function isConsumerInterceptorMatched(entry, context) {
 /**
  * Последовательно выполняет подходящие producer interceptors одного этапа.
  *
- * Для `beforeSend` непустой объект результата объединяется с context. Вложенный
- * `request` объединяется отдельно; возвращённые `topic` и `messages` также
- * синхронизируются с request. Ошибка логируется и либо выбрасывается, либо
- * подавляется согласно `swallowErrors`.
+ * `beforeSend` может вернуть поля для обновления контекста. Если он возвращает
+ * `topic` или `messages` отдельно, эти поля копируются и в запрос SDK.
+ * `swallowErrors` управляет ошибками функций этапа. Ошибки фильтра `match` проходят наружу.
  *
  * @param {import('./models/interceptor.js').KafkaRunProducerInterceptorsOptions} options Параметры pipeline.
  * @returns {Promise<void>} Завершается после последовательного выполнения всех подходящих producer interceptors.
@@ -176,9 +175,9 @@ async function runProducerInterceptors({ stage, entries, context, log, swallowEr
 /**
  * Последовательно выполняет подходящие consumer interceptors одного этапа.
  *
- * Для `beforeHandle` непустой объект результата объединяется с context. Наличие
- * собственного поля `payload` проверяется отдельно, поэтому допустимы `null`,
- * `undefined`, `false` и другие falsy payload.
+ * `beforeHandle` может вернуть поля для обновления контекста. Собственное поле
+ * `payload` заменяет значение и при `null`, `undefined` или `false`.
+ * `swallowErrors` управляет ошибками функций этапа. Ошибки фильтра `match` проходят наружу.
  *
  * @param {import('./models/interceptor.js').KafkaRunConsumerInterceptorsOptions} options Параметры pipeline.
  * @returns {Promise<void>} Завершается после последовательного выполнения всех подходящих consumer interceptors.

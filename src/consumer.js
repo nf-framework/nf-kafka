@@ -1,11 +1,10 @@
 import { isObject, normalizeStringArray } from './utils.js';
 
 /**
- * Именованная обёртка KafkaJS consumer с локальным lifecycle-состоянием.
+ * Именованный канал чтения из Kafka с собственной подпиской и состоянием подключения.
  *
- * Класс управляет connect/subscribe/run/pause/resume/stop/disconnect и направляет
- * стандартный `eachMessage` в общий consumer pipeline менеджера. Пользовательские
- * KafkaJS `run.eachMessage` или `run.eachBatch` сохраняются без оборачивания.
+ * Стандартный `eachMessage` передаёт сообщение менеджеру для разбора и вызова
+ * интерцепторов. Переданные в `run` функции `eachMessage` и `eachBatch` вызываются напрямую SDK.
  */
 class KafkaConsumer {
   /**
@@ -63,7 +62,8 @@ class KafkaConsumer {
    * После disconnect создаётся новый экземпляр, потому что один низкоуровневый
    * Confluent consumer разрешает вызвать `connect()` только один раз.
    *
-   * @returns {Promise<void>} Завершается после успешного подключения KafkaJS consumer-а.
+   * @returns {Promise<void>} Завершается после подключения канала.
+   * @throws {Error} Ошибка подключения; следующая попытка создаст новый клиент.
    */
   async connect() {
     if (this.connected) {
@@ -96,7 +96,7 @@ class KafkaConsumer {
    * @param {import('./models/common.js').KafkaStringListInput} [topics=this.topics] Топик или массив топиков.
    * @param {import('./models/consumer.js').KafkaConsumerSubscribeOptions} [options=this.subscribeOptions] Опции каждой подписки.
    * @returns {Promise<void>} Завершается после подписки на все нормализованные топики.
-   * @throws {Error} Если после нормализации нет ни одного топика.
+   * @throws {Error} Нет топиков, `fromBeginning` передан в опциях подписки или SDK отклонил запрос.
    */
   async subscribe(topics = this.topics, options = this.subscribeOptions) {
     const preparedTopics = normalizeStringArray(topics);
@@ -179,7 +179,7 @@ class KafkaConsumer {
           consumerName: this.name,
           groupId: this.groupId,
           parseJson: this.parseJson,
-          handler: /** @type {import('./models/consumer.js').KafkaConsumerHandler} */ (this.handler),
+          handler: this.handler,
           ...params
         });
       };
@@ -195,7 +195,7 @@ class KafkaConsumer {
   }
 
   /**
-   * Краткий алиас `run()` без изменения сохранённых настроек.
+   * Запускает чтение с сохранёнными настройками.
    *
    * @returns {Promise<void>} Завершается после запуска processing loop с сохранёнными настройками.
    */
@@ -266,7 +266,7 @@ class KafkaConsumer {
   }
 
   /**
-   * Останавливает запущенный loop и запускает его снова с сохранёнными настройками.
+   * Перезапускает чтение с сохранёнными настройками. Остановленный канал просто запускается.
    *
    * @returns {Promise<void>} Завершается после остановки и повторного запуска processing loop.
    */
@@ -278,7 +278,7 @@ class KafkaConsumer {
   }
 
   /**
-   * Останавливает processing loop полным отключением consumer.
+   * Останавливает чтение, отключая клиент Confluent.
    *
    * Confluent KafkaJS-compatible API не реализует `consumer.stop()`. Следующий
    * `start()` создаст новый низкоуровневый consumer, подключится и подпишется снова.
@@ -297,12 +297,13 @@ class KafkaConsumer {
   }
 
   /**
-   * Отключает Confluent consumer и завершает его processing loop.
+   * Отключает клиент Confluent и завершает чтение.
    *
-   * После отключения сбрасываются флаги подключения, подписки и паузы; имя,
-   * group id, topics, handler, factory и run options сохраняются для повторного запуска.
+   * Флаги подключения, подписки и паузы сбрасываются даже при ошибке отключения.
+   * Имя, группа, топики и параметры чтения сохраняются для повторного запуска.
    *
-   * @returns {Promise<void>} Завершается после остановки и отключения KafkaJS consumer-а.
+   * @returns {Promise<void>} Завершается после отключения, если канал был подключён.
+   * @throws {Error} Ошибка отключения клиента Confluent.
    */
   async disconnect() {
     if (!this.connected) {

@@ -2,9 +2,8 @@
  * Конфигурация Confluent client в формате NFJS-модуля.
  *
  * KafkaJS-совместимые поля помещаются в `kafkaJS`, нативные поля `librdkafka`
- * остаются на верхнем уровне. `kafkaJS.brokers` опционально только для пассивного
- * режима и должно быть массивом непустых строк. Альтернатива — нативная строка
- * `bootstrap.servers` на верхнем уровне.
+ * остаются на верхнем уровне. Адреса брокеров задаются массивом `kafkaJS.brokers`
+ * или строкой `bootstrap.servers`. При отсутствии адресов менеджер работает в пассивном режиме.
  *
  * @typedef {Omit<import('@confluentinc/kafka-javascript').KafkaJS.CommonConstructorConfig, 'kafkaJS'> & {
  *   kafkaJS?: Omit<import('@confluentinc/kafka-javascript').KafkaJS.KafkaConfig, 'brokers'> & {
@@ -16,8 +15,8 @@
 /**
  * Именованная конфигурация consumer.
  *
- * Это тот же набор, что у `createConsumer`, дополненный `topicDefaults`, которые
- * используются при предварительном создании топиков из конфигурации.
+ * Поля совпадают с параметрами `createConsumer`. Проверка топиков через `ensureTopics`
+ * использует общие `topicDefaults` модуля.
  *
  * @typedef {import('./consumer.js').KafkaCreateConsumerOptions & {
  *   topicDefaults?: import('./topic.js').KafkaTopicDefaults

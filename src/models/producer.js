@@ -15,7 +15,7 @@
  * @property {string} name Имя producer в реестре менеджера.
  * @property {import('@confluentinc/kafka-javascript').KafkaJS.Producer} producer Первый низкоуровневый Confluent producer.
  * @property {() => import('@confluentinc/kafka-javascript').KafkaJS.Producer} createProducer Фабрика для повторного подключения после disconnect.
- * @property {boolean} [autoConnect] Разрешить автоматическое подключение перед отправкой.
+ * @property {boolean} [autoConnect] Режим автоматического подключения канала. Явная отправка при необходимости подключает его.
  */
 
 /**

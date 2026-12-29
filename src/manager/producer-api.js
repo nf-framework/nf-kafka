@@ -11,15 +11,14 @@ import { mergeKafkaClientConfig, serializeMessageValue } from '../utils.js';
  */
 
 /**
- * Внутренний слой producer registry, сериализации и producer pipeline.
+ * Реестр каналов отправки, подготовка сообщений и вызов интерцепторов.
  */
 class KafkaProducerApiManager extends KafkaTopicAdminManager {
   /**
    * Создаёт или возвращает именованный producer-канал.
    *
-   * Настройки объединяются в порядке: `producers.default`, именованный preset,
-   * `options.producer`. Повторный вызов с тем же именем не меняет настройки уже
-   * созданного канала; он может только подключить его при `autoConnect: true`.
+   * Настройки из `producers.default` дополняются именованной конфигурацией,
+   * затем `options.producer`. Для существующего канала `autoConnect: true` запрашивает подключение.
    *
    * @param {string} [name='default'] Имя канала в локальном реестре.
    * @param {KafkaCreateProducerOptions} [options] Настройки создания и подключения.
@@ -87,13 +86,13 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
   /**
    * Нормализует и отправляет одно или несколько сообщений.
    *
-   * Интерцепторы выполняются в порядке регистрации. Ошибка отправки записывается
-   * в context, передаётся `onError`-интерцепторам с подавлением их собственных
-   * ошибок и затем повторно выбрасывается без обёртки.
+   * После подключения канала порядок такой: `beforeSend`, отправка, `afterSend`.
+   * Ошибка на этих этапах записывается в `context.error` и передаётся в `onError`.
+   * Сбой самой функции `onError` журналируется; исходная ошибка повторно выбрасывается.
    *
    * @param {KafkaSendParams} params Параметры топика, сообщения и producer.
    * @returns {Promise<KafkaProducerResponse>} Метаданные записанных партиций.
-   * @throws {unknown} Повторно выбрасывает ошибку interceptor-а или отправки Confluent client.
+   * @throws {unknown} Ошибка подготовки сообщения, подключения, отправки или работы интерцептора.
    */
   async send(params = /** @type {KafkaSendParams} */ ({})) {
     const producerName = params.producer || params.producerName || 'default';
@@ -153,9 +152,9 @@ class KafkaProducerApiManager extends KafkaTopicAdminManager {
    * `value` имеет приоритет над `payload`; Buffer и строки сохраняются, Uint8Array
    * превращается в Buffer, остальные значения сериализуются утилитой модуля.
    *
-   * @param {KafkaSendParams} params Публичный send contract.
+   * @param {KafkaSendParams} params Параметры публичного метода send().
    * @returns {KafkaProducerRequest} Запрос KafkaJS.
-   * @throws {Error} Если `topic` отсутствует или пуст после trim.
+   * @throws {Error} Пустое имя топика, опции producer в аргументе отправки или ошибка сериализации.
    */
   _normalizeProducerRequest(params) {
     const topic = params.topic;

@@ -79,11 +79,12 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
   }
 
   /**
-   * Инициализирует менеджер и запускает набор деклараций consumer.
+   * Подготавливает менеджер и создаёт каналы по списку деклараций.
    *
    * @param {KafkaConsumerDefinition|KafkaConsumerDefinition[]} [definitions] Одна или несколько деклараций.
-   * @param {KafkaRegisterConsumersOptions} [options] Политика fail-fast.
-   * @returns {Promise<KafkaConsumerRegistrationResult>} Списки started/skipped/failed.
+   * @param {KafkaRegisterConsumersOptions} [options] Возвращать ошибки по каждому каналу или прервать обработку на первой.
+   * @returns {Promise<KafkaConsumerRegistrationResult>} Декларации, обработанные успешно, пропущенные и завершившиеся ошибкой.
+   * @throws {Error} Ошибка инициализации или создания канала при `failFast: true`.
    */
   async registerConsumers(definitions = [], options = {}) {
     await this.init();
@@ -127,10 +128,10 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
   }
 
   /**
-   * Запускает нормализованный список consumer-деклараций без повторного `init`.
+   * Обрабатывает декларации после инициализации менеджера.
    *
-   * Disabled-декларации попадают в `skipped`. Ошибка разрешения handler или запуска
-   * попадает в `failed`; при `failFast` исходная ошибка сразу выбрасывается.
+   * Декларации с `enabled: false` попадают в `skipped`. Неизвестный обработчик или
+   * ошибка создания канала попадают в `failed`. При `failFast` процедура прерывается на первой ошибке.
    *
    * @param {KafkaConsumerDefinition|KafkaConsumerDefinition[]} [definitions] Декларации.
    * @param {KafkaRegisterConsumersOptions} [options] Политика обработки ошибок.
@@ -236,9 +237,9 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
   /**
    * Создаёт consumer после выполненного `init`.
    *
-   * Настройки объединяются в порядке `consumers.default`, именованный preset,
-   * аргумент метода. Существующий канал не перенастраивается: `autoStart: true`
-   * запускает его, `autoConnect: true` только подключает.
+   * Настройки `consumer`, `subscribe` и `run` собираются из `consumers.default`,
+   * именованной конфигурации и аргумента метода. Для существующего канала `autoStart: true`
+   * запускает чтение, а `autoConnect: true` открывает соединение.
    *
    * @param {KafkaCreateConsumerOptions} [options] Настройки создания.
    * @returns {Promise<KafkaConsumer>} Новый или существующий канал.
@@ -523,15 +524,15 @@ class KafkaConsumerRegistryManager extends KafkaProducerApiManager {
   }
 
   /**
-   * Преобразует KafkaJS eachMessage payload, выполняет JSON parsing и pipeline.
+   * Готовит контекст сообщения, разбирает значение и передаёт его обработчику.
    *
-   * Parse error проходит только через `onParseError`. Ошибка handler или
-   * `beforeHandle`/`afterHandle` проходит через `onError`. Ошибки error-hooks
-   * логируются и подавляются, после чего исходная ошибка повторно выбрасывается.
+   * Ошибка JSON-разбора передаётся в `onParseError`. Сбой обработчика или
+   * `beforeHandle`/`afterHandle` передаётся в `onError`. Ошибки самих функций
+   * `onParseError` и `onError` журналируются, чтобы сохранить исходную ошибку.
    *
-   * @param {KafkaHandleConsumerMessageOptions} options KafkaJS payload и локальные параметры.
-   * @returns {Promise<unknown>} Результат прикладного handler.
-   * @throws {unknown} Повторно выбрасывает ошибку JSON-разбора, interceptor-а или прикладного handler-а.
+   * @param {KafkaHandleConsumerMessageOptions} options Сообщение SDK, параметры канала и обработчик.
+   * @returns {Promise<unknown>} Результат обработчика после этапа `afterHandle`.
+   * @throws {unknown} Ошибка JSON-разбора, интерцептора или прикладного обработчика.
    */
   async _handleConsumerMessage({
     consumerName,

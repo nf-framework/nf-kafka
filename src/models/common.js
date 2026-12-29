@@ -1,8 +1,5 @@
 /**
- * Уровень сообщения, который инфраструктурный модуль передаёт NFJS-логгеру.
- *
- * Набор намеренно ограничен уровнями, реально используемыми модулем. Это позволяет
- * language service находить опечатки в вызовах внутреннего метода `_log`.
+ * Уровни, которые Kafka-модуль передаёт логгеру NFJS.
  *
  * @typedef {'error'|'warn'|'info'|'debug'} KafkaLogLevel
  */
@@ -10,9 +7,8 @@
 /**
  * Минимальный контракт логгера, необходимый Kafka-модулю.
  *
- * `log` обязателен: через него проходят сообщения самого менеджера и адаптированные
- * сообщения KafkaJS. `scope` опционален, потому что старые реализации NFJS-логгера
- * могут не поддерживать дочерние области; тогда используется исходный логгер.
+ * Через `log` проходят сообщения менеджера и клиента Confluent. При наличии `scope`
+ * клиентские сообщения передаются в дочернюю область логгера.
  *
  * @typedef {object} KafkaLogger
  * @property {(level: KafkaLogLevel, message: string, metadata?: unknown) => void} log Записывает сообщение с необязательными структурированными метаданными.
@@ -26,7 +22,7 @@
  * через который расширяющий модуль регистрирует обработчики или интерцепторы.
  *
  * @typedef {object} KafkaHookApi
- * @property {(hookName: string, manager: unknown, registry: unknown) => void|Promise<void>} [processHooks] Последовательно выполняет зарегистрированные NFJS hooks.
+ * @property {(hookName: string, manager: unknown, registry: import('./interceptor.js').KafkaInterceptorRegistry) => void|Promise<void>} [processHooks] Вызывает хуки NFJS регистрации интерцепторов.
  */
 
 /**

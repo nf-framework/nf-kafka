@@ -18,13 +18,13 @@ import {
  */
 
 /**
- * Внутренний слой реестров и выполнения producer/consumer interceptors.
+ * Регистрация интерцепторов отправки и потребления, вызов хуков NFJS и журналирование SDK.
  */
 class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   /**
-   * Создаёт facade для NFJS hooks регистрации интерцепторов.
+   * Даёт хукам NFJS доступ к регистрации интерцепторов менеджера.
    *
-   * @returns {import('../models/interceptor.js').KafkaInterceptorRegistry} Реестр, привязанный к текущему manager-у.
+   * @returns {import('../models/interceptor.js').KafkaInterceptorRegistry} Методы регистрации для текущего менеджера.
    */
   createInterceptorRegistry() {
     return {
@@ -48,7 +48,7 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   }
 
   /**
-   * Добавляет producer interceptor в конец pipeline.
+   * Добавляет интерцептор отправки в конец очереди вызова.
    *
    * Порядок регистрации является порядком выполнения. Возвращённая функция удаляет
    * только эту запись и безопасна при повторном вызове.
@@ -69,7 +69,7 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   }
 
   /**
-   * Добавляет consumer interceptor в конец pipeline.
+   * Добавляет интерцептор потребления в конец очереди вызова.
    *
    * @param {KafkaConsumerInterceptor} interceptor Объект hooks либо сокращённый `beforeHandle` callback.
    * @param {KafkaConsumerInterceptorOptions} [options] Фильтры регистрации.
@@ -87,7 +87,7 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   }
 
   /**
-   * Выполняет один этап producer pipeline.
+   * Вызывает интерцепторы на одном этапе отправки.
    *
    * @param {KafkaProducerInterceptorStage} stage Имя этапа.
    * @param {import('../models/producer.js').KafkaProducerContext} context Изменяемый контекст отправки.
@@ -105,7 +105,7 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
   }
 
   /**
-   * Выполняет один этап consumer pipeline.
+   * Вызывает интерцепторы на одном этапе обработки сообщения.
    *
    * @param {KafkaConsumerInterceptorStage} stage Имя этапа.
    * @param {import('../models/consumer.js').KafkaConsumerMessageContext} context Изменяемый контекст сообщения.
@@ -128,7 +128,8 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
    * Hooks вызываются последовательно в фиксированном порядке: общий, producer,
    * consumer. При отсутствии `api.processHooks` метод ничего не делает.
    *
-   * @returns {Promise<void>} Завершается после обработки NFJS hooks либо немедленно при отсутствии hook API.
+   * @returns {Promise<void>} Завершается после регистрации интерцепторов из доступных хуков NFJS.
+   * @throws {unknown} Ошибка выполнения хука, из-за которой инициализация менеджера прерывается.
    */
   async _loadHookInterceptors() {
     if (!this.api?.processHooks) {
@@ -157,7 +158,7 @@ class KafkaHooksInterceptorsManager extends KafkaManagerBase {
    */
   _createKafkaJsLogger() {
     /**
-     * Создаёт один namespace-aware адаптер.
+     * Создаёт адаптер журналирования для указанной области SDK.
      *
      * @param {import('../models/common.js').KafkaLogger} logger NFJS logger текущей области.
      * @param {string|null} namespace Диагностическое пространство имён.

@@ -4,16 +4,17 @@ import { KafkaConsumerRegistryManager } from './consumer-registry.js';
 const { Kafka } = KafkaJS;
 
 /**
- * Инициализация клиента и закрытие ресурсов по вызову приложения.
+ * Подготовка клиента и закрытие каналов по вызову приложения.
  */
 class KafkaLifecycleManager extends KafkaConsumerRegistryManager {
   /**
    * Инициализирует менеджер один раз.
    *
-   * Настраивает Confluent client и загружает перехватчики приложения.
-   * Повторный вызов после успешного завершения ничего не делает.
+   * Подготавливает конфигурацию, при наличии адресов брокеров создаёт клиент
+   * Confluent и загружает интерцепторы из хуков NFJS. Соединения открывают сами каналы.
    *
    * @returns {Promise<void>} Завершается после подготовки клиента и перехватчиков.
+   * @throws {Error} Конфигурация клиента или регистрация интерцепторов завершилась ошибкой.
    */
   async init() {
     if (this.initialized) {
@@ -39,11 +40,12 @@ class KafkaLifecycleManager extends KafkaConsumerRegistryManager {
   /**
    * Закрывает все созданные Confluent Kafka-ресурсы.
    *
-   * Сначала отключаются consumer, затем producer, затем Admin client. Реестры и
-   * флаг `initialized` сохраняются. Обёртки пересоздают одноразовые низкоуровневые
-   * Confluent clients при следующем подключении.
+   * Сначала отключаются consumer, затем producer и Admin-клиент. Ошибки отключения
+   * отдельных каналов записываются в журнал. Зарегистрированные каналы могут
+   * создать новые низкоуровневые клиенты при следующем использовании.
    *
    * @returns {Promise<void>} Завершается после остановки и отключения всех созданных ресурсов.
+   * @throws {Error} Admin-клиент не удалось отключить.
    */
   async close() {
     await this.disconnectConsumers();

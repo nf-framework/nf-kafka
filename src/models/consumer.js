@@ -9,12 +9,12 @@
  * @property {string} groupId Идентификатор consumer group Kafka.
  * @property {string} topic Топик полученного сообщения.
  * @property {number} partition Номер партиции.
- * @property {import('@confluentinc/kafka-javascript').KafkaJS.KafkaMessage} message Исходное сообщение KafkaJS.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.KafkaMessage} message Сообщение SDK до преобразования полей.
  * @property {string|null} key UTF-8 представление ключа.
  * @property {Record<string, unknown>} headers Заголовки с Buffer-значениями, преобразованными в UTF-8 строки.
- * @property {string|null} timestamp Timestamp Kafka либо `null`.
- * @property {() => Promise<void>} heartbeat Совместимая функция heartbeat; Confluent управляет heartbeat автоматически.
- * @property {() => () => void} pause Функция паузы текущей партиции KafkaJS.
+ * @property {string|null} timestamp Временная метка сообщения Kafka либо `null`.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.EachMessagePayload['heartbeat']} heartbeat Функция совместимости KafkaJS. Confluent поддерживает соединение автоматически.
+ * @property {import('@confluentinc/kafka-javascript').KafkaJS.EachMessagePayload['pause']} pause Приостанавливает текущую партицию и возвращает функцию возобновления.
  * @property {string|null} rawValue Исходное UTF-8 значение до JSON-разбора.
  * @property {TPayload} payload Значение после JSON-разбора и `beforeHandle`-интерцепторов.
  * @property {TResult|null} result Результат handler после его выполнения.
@@ -179,7 +179,7 @@
  * Сводный результат массовой регистрации consumer.
  *
  * @typedef {object} KafkaConsumerRegistrationResult
- * @property {Array<string|null>} started Имена успешно созданных деклараций.
+ * @property {Array<string|null>} started Имена деклараций, обработанных без ошибки. Запуск чтения зависит от `autoStart`.
  * @property {Array<string|null>} skipped Имена деклараций с `enabled: false`.
  * @property {KafkaConsumerRegistrationFailure[]} failed Ошибки, накопленные при `failFast: false`.
  */
@@ -243,7 +243,7 @@
  * Результат операции над группой.
  *
  * @typedef {object} KafkaGroupOperationResult
- * @property {string} groupId Нормализованный group id.
+ * @property {string} groupId Идентификатор группы, переданный операции.
  * @property {number} affected Количество consumer, для которых вызвано действие.
  * @property {number} total Общее количество локальных consumer этой группы.
  * @property {boolean} [restartStopped] Флаг включается в результат перезапуска.
@@ -263,7 +263,7 @@
  *   consumerName: string,
  *   groupId: string,
  *   parseJson: boolean,
- *   handler: KafkaConsumerHandler
+ *   handler?: KafkaConsumerHandler
  * }} KafkaHandleConsumerMessageOptions
  */
 

@@ -28,16 +28,16 @@ const COMMON_KAFKA_JS_KEYS = [
  */
 
 /**
- * Внутренний слой Kafka client config, Admin API и управления топиками.
+ * Подготовка конфигурации клиента, подключение Admin-клиента и проверка топиков.
  */
 class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   /**
-   * Отключает лениво созданный Admin client.
+   * Отключает Admin-клиент и освобождает сохранённый экземпляр.
    *
-   * Вызов безопасен до первого обращения к Admin API и после повторного закрытия.
-   * Сам объект сохраняется и может быть снова подключён последующим `ensureTopics`.
+   * Следующая проверка, требующая обращения к брокеру, создаст новый Admin-клиент.
    *
-   * @returns {Promise<void>} Завершается после отключения admin client-а либо немедленно, если он не создавался.
+   * @returns {Promise<void>} Завершается после отключения, если Admin-клиент был подключён.
+   * @throws {Error} Ошибка отключения Admin-клиента.
    */
   async disconnectAdmin() {
     if (!this.admin || !this.adminConnected) {
@@ -56,8 +56,8 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   /**
    * Проверяет существование топиков и создаёт отсутствующие.
    *
-   * Метод использует локальный кэш проверенных имён, если `force` не включён, и один общий Admin
-   * client менеджера. Уже существующие и созданные топики возвращаются отдельно.
+   * Параметр `force` отправляет на проверку все имена. При обычном вызове используются только
+   * имена, которых ещё нет в кэше. Если все имена уже проверены, результат содержит `cached: true`.
    *
    * @param {KafkaTopicsInput} topicsInput Одно описание топика либо массив описаний.
    * @param {KafkaEnsureTopicsOptions} [options] Управление кэшем проверки.
@@ -257,9 +257,10 @@ class KafkaTopicAdminManager extends KafkaHooksInterceptorsManager {
   }
 
   /**
-   * Возвращает подключённый общий KafkaJS Admin client.
+   * Получает общий Admin-клиент и при необходимости подключает его к брокеру.
    *
    * @returns {Promise<import('@confluentinc/kafka-javascript').KafkaJS.Admin>} Подключённый Admin client.
+   * @throws {Error} Kafka-клиент не настроен либо подключение Admin-клиента завершилось ошибкой.
    */
   async _getAdmin() {
     const kafka = this._getRequiredClient();

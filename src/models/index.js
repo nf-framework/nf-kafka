@@ -1,10 +1,8 @@
 /**
- * Публичная type-only точка входа JSDoc-моделей `@nfjs/kafka/models`.
+ * Публичные типы параметров, обработчиков и результатов методов `@nfjs/kafka`.
  *
- * Модуль не создаёт runtime-объектов и не содержит побочных эффектов. Он нужен
- * VSCode, Zed и другим редакторам на базе TypeScript language service: прикладной
- * JavaScript может ссылаться на модели через
- * `import('@nfjs/kafka/models').KafkaModuleConfig`.
+ * Типы доступны в JSDoc через `import('@nfjs/kafka/models').KafkaModuleConfig`
+ * и в TypeScript через `import type`.
  */
 
 export * from './common.js';

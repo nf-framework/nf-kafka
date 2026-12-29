@@ -1,13 +1,17 @@
 import { KafkaManager } from './manager.js';
 
-/** @type {KafkaManager|null} Текущий экземпляр после успешной инициализации. */
+/** @type {KafkaManager | null} Менеджер, доступный после успешного initKafka(). */
 let kafka = null;
-/** @type {Promise<void>|undefined} */
+/** @type {Promise<void> | undefined} Общий промис инициализации. Сбрасывается при ошибке. */
 let initialization;
 
 /**
- * Подготавливает общий менеджер Kafka по вызову приложения.
- * @param {import('./models/config.js').KafkaManagerOptions} options Конфигурация, логгер и hooks приложения.
+ * Подготавливает общий менеджер Kafka. Параллельные вызовы используют одну попытку,
+ * а после ошибки новый вызов может повторить инициализацию.
+ *
+ * @param {import('./models/config.js').KafkaManagerOptions} options Конфигурация клиента, логгер и API хуков NFJS.
+ * @returns {Promise<void>} Завершается после подготовки клиента и регистрации интерцепторов.
+ * @throws {Error} Ошибка создания менеджера, конфигурации клиента или регистрации интерцепторов.
  */
 function initKafka(options) {
   if (!initialization) {
@@ -23,7 +27,7 @@ function initKafka(options) {
 }
 
 /**
- * Возвращает инициализированный singleton `KafkaManager`.
+ * Возвращает общий менеджер после успешного вызова `initKafka()`.
  *
  * @returns {KafkaManager} Экземпляр, созданный через `initKafka`.
  * @throws {Error} Если приложение ещё не инициализировало Kafka.

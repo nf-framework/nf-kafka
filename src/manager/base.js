@@ -9,11 +9,7 @@
  */
 
 /**
- * Базовое состояние Kafka-менеджера.
- *
- * Класс не экспортируется из пакета и служит фундаментом внутренних слоёв
- * `KafkaManager`. Здесь сосредоточены только зависимости, runtime-состояние,
- * строгая проверка наличия Kafka client и единая запись в NFJS-логгер.
+ * Конфигурация, клиенты и реестры, общие для методов `KafkaManager`.
  */
 class KafkaManagerBase {
   /**
@@ -36,11 +32,11 @@ class KafkaManagerBase {
     /** @type {KafkaHookApi|undefined} */
     this.api = api;
 
-    /** Инициализированы ли client, hooks, topics и lifecycle listeners. */
+    /** Подготовлена ли конфигурация клиента и завершена ли регистрация интерцепторов из хуков. */
     this.initialized = false;
     /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Kafka|null} Низкоуровневый Confluent KafkaJS-compatible client либо `null` в пассивном режиме. */
     this.kafka = null;
-    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Admin|null} Лениво создаваемый Confluent Admin client. */
+    /** @type {import('@confluentinc/kafka-javascript').KafkaJS.Admin|null} Admin-клиент, создаваемый при первой проверке топиков. */
     this.admin = null;
     /** Подключён ли текущий Admin client. */
     this.adminConnected = false;
@@ -67,11 +63,7 @@ class KafkaManagerBase {
   }
 
   /**
-   * Инициализирует полный менеджер.
-   *
-   * Реализация находится в финальном lifecycle-слое. Базовая декларация нужна
-   * внутренним слоям producer/consumer для строгого описания вызова до того, как
-   * цепочка наследования завершена публичным `KafkaManager`.
+   * Точка инициализации, которую реализует `KafkaLifecycleManager`.
    *
    * @abstract
    * @returns {Promise<void>} Завершается после инициализации конкретного lifecycle-слоя.
@@ -92,7 +84,7 @@ class KafkaManagerBase {
   }
 
   /**
-   * Проверяет наличие KafkaJS client, сохраняя исходный void-контракт метода.
+   * Проверяет, что клиент настроен и готов к созданию каналов.
    *
    * @returns {void} Успешная проверка не создаёт отдельного результата.
    * @throws {Error} Если bootstrap brokers не настроены.
@@ -102,7 +94,7 @@ class KafkaManagerBase {
   }
 
   /**
-   * Возвращает client после проверки и даёт language service точный non-null тип.
+   * Получает настроенный клиент. Требуется перед созданием producer, consumer или Admin-клиента.
    *
    * @returns {import('@confluentinc/kafka-javascript').KafkaJS.Kafka} Настроенный Confluent client.
    * @throws {Error} Если менеджер находится в пассивном режиме.

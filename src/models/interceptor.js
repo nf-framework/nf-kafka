@@ -17,16 +17,12 @@
  */
 
 /**
- * Частичное обновление producer context, возвращаемое `beforeSend`.
+ * Поля контекста отправки, возвращаемые `beforeSend` для обновления.
  *
- * Runtime объединяет верхний уровень с контекстом, отдельно объединяет `request`
- * и синхронизирует верхнеуровневые `topic` и `messages`, если они возвращены.
+ * Если интерцептор передаёт `request`, он передаёт полный запрос SDK. Возвращённые
+ * отдельно `topic` и `messages` копируются и в `request`.
  *
- * @typedef {Partial<import('./producer.js').KafkaProducerContext> & {
- *   request?: Partial<import('./producer.js').KafkaProducerRequest>,
- *   topic?: string,
- *   messages?: import('@confluentinc/kafka-javascript').KafkaJS.Message[]
- * }} KafkaProducerContextPatch
+ * @typedef {Partial<import('./producer.js').KafkaProducerContext>} KafkaProducerContextPatch
  */
 
 /**
@@ -136,7 +132,7 @@
  *
  * @typedef {object} KafkaRunProducerInterceptorsOptions
  * @property {KafkaProducerInterceptorStage} stage Текущий этап.
- * @property {KafkaProducerInterceptorEntry[]} entries Снимок/массив реестра.
+ * @property {KafkaProducerInterceptorEntry[]} entries Записи реестра в порядке регистрации.
  * @property {import('./producer.js').KafkaProducerContext} context Изменяемый контекст.
  * @property {(level: import('./common.js').KafkaLogLevel, message: string, metadata?: unknown) => void} log Функция диагностики.
  * @property {boolean} [swallowErrors] Подавлять ошибки hooks после логирования.
@@ -147,7 +143,7 @@
  *
  * @typedef {object} KafkaRunConsumerInterceptorsOptions
  * @property {KafkaConsumerInterceptorStage} stage Текущий этап.
- * @property {KafkaConsumerInterceptorEntry[]} entries Снимок/массив реестра.
+ * @property {KafkaConsumerInterceptorEntry[]} entries Записи реестра в порядке регистрации.
  * @property {import('./consumer.js').KafkaConsumerMessageContext} context Изменяемый контекст.
  * @property {(level: import('./common.js').KafkaLogLevel, message: string, metadata?: unknown) => void} log Функция диагностики.
  * @property {boolean} [swallowErrors] Подавлять ошибки hooks после логирования.

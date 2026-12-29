@@ -1,9 +1,7 @@
 /**
- * Именованная обёртка KafkaJS producer, принадлежащая одному `KafkaManager`.
+ * Именованный канал отправки с собственным подключением к Kafka.
  *
- * Канал хранит локальное состояние подключения и направляет публичные отправки
- * обратно менеджеру, чтобы сообщения прошли topic ensure, сериализацию и общий
- * producer interceptor pipeline.
+ * Методы отправки передают сообщения `KafkaManager` для сериализации и вызова интерцепторов.
  */
 class KafkaProducer {
   /**
@@ -32,7 +30,8 @@ class KafkaProducer {
    * После `disconnect` создаётся новый низкоуровневый экземпляр: Confluent client
    * разрешает вызывать `connect()` только один раз для каждого producer object.
    *
-   * @returns {Promise<void>} Завершается после успешного подключения KafkaJS producer-а.
+   * @returns {Promise<void>} Завершается после подключения канала.
+   * @throws {Error} Ошибка подключения; при следующей попытке создаётся новый клиент Confluent.
    */
   async connect() {
     if (this.connected) {
@@ -57,7 +56,8 @@ class KafkaProducer {
   /**
    * Отключает producer, если он был подключён этой обёрткой.
    *
-   * @returns {Promise<void>} Завершается после отключения KafkaJS producer-а либо немедленно, если подключения не было.
+   * @returns {Promise<void>} Завершается после отключения, если канал был подключён.
+   * @throws {Error} Ошибка отключения. Ссылка на низкоуровневый клиент сбрасывается и в этом случае.
    */
   async disconnect() {
     if (!this.connected) {
@@ -80,7 +80,7 @@ class KafkaProducer {
   }
 
   /**
-   * Отправляет сообщение через pipeline менеджера от имени текущего producer.
+   * Отправляет сообщение через менеджер, используя имя текущего канала.
    *
    * Переданное в `params.producer` значение намеренно заменяется именем канала.
    *
@@ -112,10 +112,9 @@ class KafkaProducer {
   }
 
   /**
-   * Выполняет низкоуровневую отправку после producer interceptors.
+   * Передаёт подготовленный запрос клиенту Confluent после интерцепторов отправки.
    *
-   * Отключённый канал подключается независимо от `autoConnect`; это сохраняет
-   * гарантию, что явная отправка никогда не выполняется через disconnected client.
+   * Явная отправка подключает отключённый канал при любом значении `autoConnect`.
    *
    * @param {import('./models/producer.js').KafkaProducerRequest} request Готовый KafkaJS record.
    * @returns {Promise<import('./models/producer.js').KafkaProducerResponse>} Метаданные записи.
